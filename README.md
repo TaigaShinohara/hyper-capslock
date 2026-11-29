@@ -23,6 +23,10 @@ Mac と Windows の実機では、まだ押して確認していない。
 
 割り当て表の正本は [割り当て表](docs/keymap.md)。ほかの文書はそこへリンクする。
 
+## Windows で始める
+
+[Windowsの導入手順](windows/README.md)から方式を選び、メモ帳で Esc を試します。Cursor のチャットとパネルには AutoHotkey v2 を使います。Kanata はアプリ切り替えとウィンドウ配置に対応します。
+
 ## 入れ方（macOS）
 
 macOS は、まずネイティブアプリを使う。最初に入れるキーはアプリ内で確認できる。
@@ -35,7 +39,6 @@ macOS は、まずネイティブアプリを使う。最初に入れるキー�
 ネイティブアプリを使わず、外部ツールで動作させる方法は代替導線とする。
 
 - Karabiner-Elements を使う場合は [macOSの代替手順](mac/README.md) の「代替: Karabiner-Elements」へ進む。
-- Windows は [Windowsの代替手順](windows/README.md)。Kanata か AutoHotkey のどちらか一方だけを使う。
 
 最初の成功は、`CapsLock` をすぐ離して `Esc` になること。失敗したまま次へ進まない。
 

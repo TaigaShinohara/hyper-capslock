@@ -33,6 +33,17 @@ for (const [key, label] of [["ret", "Enter"], ["kprt", "KpEnter"]]) {
     });
 }
 
+for (const key of ["c", "t"]) {
+    test("Hyper suppresses " + key + " regardless of foreground, while plain typing works", () => {
+        const label = key.toUpperCase();
+        assert.deepEqual(output(`d:${key} t:20 u:${key} t:20`), [`out:↓(press) ${label}`, `out:↑(release) ${label}`]);
+        for (const delay of [20, 300]) {
+            assert.deepEqual(output(`d:caps t:${delay} d:${key} t:20 u:${key} t:20 u:caps t:20`), []);
+            assert.deepEqual(output(`d:caps t:${delay} d:${key} t:20 u:caps t:20 r:${key} t:20 u:${key} t:20`), []);
+        }
+    });
+}
+
 test("a tap followed immediately by holding Caps+2 sends Escape then Win+2", () => {
     assert.deepEqual(output("d:caps t:30 u:caps t:50 d:caps t:300 d:2 t:40 u:2 t:30 u:caps t:20"), [
         "out:↓(press) Escape", "out:↑(release) Escape", "out:↓(press) LGui", "out:↓(press) Kb2",

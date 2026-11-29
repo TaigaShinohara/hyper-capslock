@@ -15,7 +15,7 @@ Mac と Windows の実機では、まだ押して確認していない。
 
 ## 自動回帰テスト
 
-リポジトリのルートで `swift test --package-path mac/HyperCapsLockApp` と `python3 -m unittest discover -s tests` を実行する。Kanata の Enter 抑止と Esc 直後の再押下は `node --test tests/kanata-regression.mjs` で確認できる。Node.js 20 以降と、バージョンを固定した公式シミュレーターを取得するためのネットワーク接続を使う。Windows の PR 検証では Kanata の構文検査と AutoHotkey v2 の構文・Enter 判定も実行する。
+リポジトリのルートで `swift test --package-path mac/HyperCapsLockApp` と `python3 -m unittest discover -s tests` を実行する。Kanata の C／T・Enter 抑止と Esc 直後の再押下は `node --test tests/kanata-regression.mjs` で確認できる。Node.js 20 以降と、バージョンを固定した公式シミュレーターを取得するためのネットワーク接続を使う。Windows の PR 検証では、空白を含む導入先で GUI 版 Kanata の設定をコマンドプロンプトから検査する。AutoHotkey v2 は構文、Enter、Cursor・VS Code・外部端末・ブラウザでの C／T の宛先判定を検査する。Office キーの復元はテスト専用の一時 HKCU キーで、未設定・元の値の種類・別の値やサブキー・変更競合を確認する。
 
 ## macOS ネイティブアプリ
 
@@ -32,21 +32,21 @@ Mac と Windows の実機では、まだ押して確認していない。
 2. Karabiner-EventViewer を開く。
 3. `CapsLock` をすぐ離す。期待: `escape` の key down と key up が出る。`caps_lock` のランプは点いたままにならない。
 4. `CapsLock` を1秒押したままにする。期待: `left_shift`、`left_command`、`left_control`、`left_option` の4つが、押しているあいだ同時に down のまま。`left_command` だけ、にはならない。離すと4つとも up。`escape` は出ない（200ミリ秒を超えて押しているため）。
-5. Finder を前面にして、`CapsLock` を押したままピリオドを押す。期待: 診断ファイルのフォルダは開かない。Apple の手順では、Finder が前面のとき `Command+Option+Shift+Control+ピリオド` で sysdiagnose が始まる。https://podcasters.apple.com/assets/Mac-sysdiagnose-logging-instructions.pdf
+5. EventViewer の Variables で `hypercapslock_caps_held` が押下中に1、解放時に0になるのを確認する。物理4修飾だけを押した状態では変数は0のまま。Finder を前面にして、`CapsLock` を押したままピリオドを押す。期待: 診断ファイルのフォルダは開かない。Apple の手順では、Finder が前面のとき `Command+Option+Shift+Control+ピリオド` で sysdiagnose が始まる。https://podcasters.apple.com/assets/Mac-sysdiagnose-logging-instructions.pdf
 6. 割り当てが無いキーは、`Command+Control+Option+Shift` と一緒にアプリへ届く。Q、W、H は押さない。
 7. ルール `3. スターター` と `4. スターター` を「Enable」する。ルール `4. スターター` のアプリ名を、自分のブラウザとターミナルに変えてから「Enable」する。
 8. Cursor を前面にして、チャット欄を閉じた状態で `Hyper+C`。期待: サイドパネルが開く。もう一度押すと閉じる。閉じるのは不具合ではなく、公式の開閉どおり。
 9. エディタで文字を選択した状態で `Hyper+C`。期待: 全部承認や全部却下にはならない。開閉になるか、選択が新しいチャットに追加されるかは、公式ページに両方書いてあるので、出た方をメモする。
 10. ブラウザを前面にして `Hyper+C`。期待: アドレスバーには行かない。Cursor が前面に来る。
 11. Cursor を前面にして `Hyper+T`。期待: 下のパネルが開閉する。バッククォートの文字は入力されない。
-12. `Hyper+1`。期待: Cursor が前面に来る。`Hyper+2` と `Hyper+3` は、名前を変えたアプリが前面に来る。名前が違うと macOS がエラーを出す。
+12. `Hyper+1`。期待: Cursor が前面に来る。`Hyper+2` と `Hyper+3` は、名前を変えたアプリが前面に来る。名前が違うと macOS がエラーを出す。トリガーを離し、物理4修飾＋1を押してもこのルールで Cursor が開かないことを確かめる。
 
 ## 2. macOS・JIS 配列
 
 1. 手順 1 の 1〜6 のあとで行う。ルール `6. 任意・JIS` はまだ「Enable」しない。
 2. EventViewer で、`CapsLock` の位置のキーと、スペースの左にある英数キーを、それぞれ1回押す。
 3. `caps_lock` と出たキーだけを、ルール `1. コア` に任せる。`japanese_eisuu` と出たキーを Hyper にしたいときだけ、ルール `6. 任意・JIS` を「Enable」する。両方のキーを Hyper にしたくないなら、出なかった方のルールは「Enable」しない。
-4. 英数キーを `Shift` と一緒に押したときの本来の動作（大文字固定になるキーボードがある）は、ルールを「Enable」すると上書きされる。大文字固定が要るあいだは、そのルールを外す。
+4. 両トリガーを使う場合は、両方を順に押した状態、片方だけ離した状態、両方離した状態で、`hypercapslock_caps_held` と `hypercapslock_eisuu_held` が各キーの押下中だけ1になることを確かめる。外付けキーを押したまま外した場合は、再接続後に同じトリガーを1度押して離し、両変数が0に戻ること、物理4修飾＋1で付属ルールが発火しないことを確認する。英数キーを `Shift` と一緒に押したときの本来の動作（大文字固定になるキーボードがある）は、ルールを「Enable」すると上書きされる。大文字固定が要るあいだは、そのルールを外す。
 5. 手順 1 の 7〜12 と同じ期待で、チャット、パネル、アプリの切り替えを見る。`Hyper+T` でバッククォートは出ない。
 
 ## Windows 共通
@@ -55,32 +55,22 @@ Windows の両方式で、送信機能のないテキストエディタを使っ
 
 ## 3. Windows・US 配列（Kanata）
 
-AutoHotkey は起動しない。
-
-1. タスクバーの左から、1番に Cursor、2番にブラウザ、3番にターミナルをピンする。
-2. [Windows の手順](../windows/README.md) の Kanata を入れ、`--check` のあとで起動する。
-3. Cursor のチャット欄にカーソルがある状態で、`CapsLock` をすぐ離す。期待: 入力欄からフォーカスが外れる。大文字固定にはならない。
-4. `CapsLock` を1秒押して離す。期待: Office、Word、Teams、LinkedIn、スタートメニューは開かない。
-5. ブラウザを前面にして `Hyper+C`。期待: これは安全ではない。`Ctrl+L` がブラウザに届く。アドレスバーに行くことがある。そのときはすぐ `Esc`。以降、`Hyper+C` と `Hyper+T` は Cursor が前面のときだけ押す。
-6. `Hyper+1`。期待: 1番にピンした Cursor が前面に来る。続いて `Hyper+C`。期待: チャットのサイドパネルが開閉する。
-7. Cursor が前面で `Hyper+T`。期待: 下のパネルが開閉する。バッククォートは出ない。
-8. `Hyper+Q`、`Hyper+W`。期待: 今のウィンドウが左半分、右半分になる。Word は開かない。
-9. 第2弾の H などは、ファイルを編集するまで何もしない（文字も出ない）。
+1. AutoHotkey を終了し、[Windows の手順](../windows/README.md)の空白を含むパスで設定のチェックと起動を行う。
+2. タスクバーのピンを変えず、メモ帳の「ファイル」メニューで CapsLock を短く押すとメニューが閉じる。1秒押して離すと Office とスタートメニューは開かない。
+3. ブラウザで Hyper+C を押してもアドレスバーへ移動しない。Bash の入力行に無害な `echo test` を打ち、Hyper+T を押しても文字が追加されずコマンドが実行されない。Cursor でも C と T の組み合わせを遮断する。
+4. 必要ならタスクバー1〜3番を選んでから Hyper+1/2/3 で対応するアプリが開くことを確認する。Hyper+Q/W で前面のウィンドウが左右に配置される。
+5. トレイから終了し、スタートアップ用のショートカットから再度起動して同じ設定で Esc が働くことを確認する。
 
 ## 4. Windows・US 配列（AutoHotkey）
 
-Kanata を終了してから行う。両方は同時に動かさない。
-
-1. ピンの位置は手順 3 と同じ。
-2. `HyperCapsLock.ahk` をダブルクリックする。Kanata が残っていると、メッセージを出して終了する。それが期待どおり。
-3. 手順 3 の 3、4、6、7、8 と同じ期待。
-4. ブラウザが前面のとき `Hyper+C`。期待: `Ctrl+L` は送らない。タスクバーの1番（Cursor）が前面に来る。チャットは、前面になってからもう一度 `Hyper+C` で開閉する。
-5. ブラウザが前面のとき `Hyper+T`。期待: 何も起きない。
-6. トレイのアイコンを右クリックして終了すると、`CapsLock` は元に戻る。
+1. Kanata を終了してから `HyperCapsLock.ahk` を開く。メモ帳のメニューで短押しの Esc と、長押しで Office が開かないことを確認する。
+2. Cursor を前面にすると Hyper+C でチャットが開閉し、Hyper+T で下パネルが開閉する。
+3. Cursor を1番にピンした状態でブラウザから Hyper+C を押すと、最初は Cursor に移動する。次に押したときにチャットを開閉する。ブラウザ・Bash で Hyper+T を押しても入力先・入力行が変わらない。
+4. トレイから終了すると通常の CapsLock に戻る。Kanata の起動中にこのスクリプトを起動すると、既知のファイル名なら案内が表示されて二重起動を防ぐ。
 
 ## 5. Windows・JIS 配列
 
-US の確認が通ってから、同じキーボード設定のまま JIS 用の入力（Microsoft IME など）に切り替えて行う。Kanata と AutoHotkey は別々に、片方ずつ。
+JIS キーボードと普段使う IME（Microsoft IME など）で行う。Kanata と AutoHotkey は別々に、片方ずつ。
 
 1. AutoHotkey のトレイアイコンを右クリックし、「Open」→「View」→「Key history」を開く。英数 / `CapsLock` の位置を押して離す。
 2. 期待してよいのは「押した通知と、離した通知の両方が出ること」だけ。公式の説明では、一部の IME は `CapsLock` を飲み込んで、AutoHotkey から見えなくする。離した通知が来ない、またはキーが見えない場合は、そのキーボードではこのスクリプトを使わない。レジストリのスキャンコード書き換えは、このリポジトリでは行わない。
@@ -90,7 +80,7 @@ US の確認が通ってから、同じキーボード設定のまま JIS 用の
 
 ## 6. Cursor の状態
 
-US 配列で、使っている OS の推奨手順（macOS なら Karabiner、Windows なら Kanata）のまま行う。
+導入した方式を使う。macOS ネイティブ版で C／T を試す場合は、設定で個別にオンにする。Windows の Kanata は C／T を遮断するため、以下の開閉確認は AutoHotkey 版で行う。
 
 1. 待機中（生成していない、変更の提案も無い）。チャットを閉じた状態で `Hyper+C`。期待: サイドパネルが開く。もう一度で閉じる。
 2. 生成中。`CapsLock` をすぐ離す。期待: 入力欄から出るが、生成は続く。止まらせたいときは、チャット欄の停止ボタンを使う。`Command+Shift+Backspace` は押さない（提案があると同じキーが全部却下になる）。

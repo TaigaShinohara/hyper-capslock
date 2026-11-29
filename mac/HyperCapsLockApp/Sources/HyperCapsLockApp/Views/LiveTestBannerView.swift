@@ -13,7 +13,7 @@ struct LiveTestBannerView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(appState.runtimeStatus.title) · \(appState.config.triggerMode.title)")
+                Text("\(appState.runtimeTitle) · \(appState.config.triggerMode.title)")
                     .font(.subheadline.weight(.semibold))
                 if let description {
                     Text(description)
@@ -42,13 +42,16 @@ struct LiveTestBannerView: View {
         let status = appState.runtimeStatus
         switch status {
         case .running:
+            if appState.config.onboardingStep == .completed && !appState.config.hasHoldShortcuts {
+                return "現在は単押し Esc のみ。長押しの組み合わせは未設定です。"
+            }
             if appState.isHoldingHyper {
                 return "トリガーキーを長押し中。組み合わせるキーを押せます。"
             }
             if let feedback = appState.recentFeedbacks.first {
                 return "\(feedback.summary)（\(feedback.detail)）"
             }
-            return "トリガーキーを短く押すと Esc。押したまま別のキーでショートカットを使えます。"
+            return "トリガーキーの単押しで Esc を送れます。"
         case .waitingForInput, .waitingForPermission, .stopped, .blocked, .restorationFailed:
             return status.detail
         }

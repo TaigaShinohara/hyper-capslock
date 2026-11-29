@@ -5,7 +5,37 @@ import HyperCapsLockCore
 /// インストール済みアプリケーションを検出し、切り替え候補を自動選定するサービス。
 @MainActor
 final class AppDiscoveryService {
-    func discoverInstalledApps() -> [AppTarget] {
+    static let guideBundleID = Bundle.main.bundleIdentifier ?? "com.taigashinohara.hyper-capslock"
+
+    private func flag(_ key: String, in bundle: Bundle) -> Bool {
+        let value = bundle.object(forInfoDictionaryKey: key)
+        return (value as? NSNumber)?.boolValue ?? (value as? NSString)?.boolValue ?? false
+    }
+
+    func target(at url: URL, allowUIElement: Bool = false) -> AppTarget? {
+        guard url.pathExtension.lowercased() == "app", let bundle = Bundle(url: url),
+              let id = bundle.bundleIdentifier, id != Self.guideBundleID,
+              bundle.executableURL.map({ FileManager.default.isExecutableFile(atPath: $0.path) }) == true,
+              !flag("LSBackgroundOnly", in: bundle),
+              allowUIElement || !flag("LSUIElement", in: bundle)
+        else { return nil }
+        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+        return AppTarget(name: name, bundleIdentifier: id, path: url.path)
+    }
+
+    private func resolvedTarget(_ saved: AppTarget) -> AppTarget? {
+        guard !saved.bundleIdentifier.isEmpty else { return nil }
+        if let app = target(at: URL(fileURLWithPath: saved.path), allowUIElement: true), app.bundleIdentifier == saved.bundleIdentifier {
+            return app
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: saved.bundleIdentifier),
+              let app = target(at: url, allowUIElement: true), app.bundleIdentifier == saved.bundleIdentifier else { return nil }
+        return app
+    }
+
+    func discoverInstalledApps(including savedTargets: [AppTarget] = []) -> [AppTarget] {
         let searchDirectories = [
             "/Applications",
             "/System/Applications",
@@ -14,8 +44,7 @@ final class AppDiscoveryService {
         ]
 
         let fm = FileManager.default
-        var seenBundleIDs = Set<String>()
-        var targets: [AppTarget] = []
+        var targets: [String: AppTarget] = [:]
 
         for dir in searchDirectories {
             let dirURL = URL(fileURLWithPath: dir, isDirectory: true)
@@ -28,46 +57,33 @@ final class AppDiscoveryService {
             }
 
             for itemURL in items where itemURL.pathExtension == "app" {
-                guard let bundle = Bundle(url: itemURL),
-                      let bundleID = bundle.bundleIdentifier,
-                      !seenBundleIDs.contains(bundleID)
-                else {
-                    continue
+                if let app = target(at: itemURL), targets[app.bundleIdentifier] == nil {
+                    targets[app.bundleIdentifier] = app
                 }
-                seenBundleIDs.insert(bundleID)
-
-                let displayName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                    ?? itemURL.deletingPathExtension().lastPathComponent
-
-                targets.append(
-                    AppTarget(
-                        name: displayName,
-                        bundleIdentifier: bundleID,
-                        path: itemURL.path
-                    )
-                )
             }
         }
-
-        return targets.sorted {
+        for saved in savedTargets {
+            if let app = resolvedTarget(saved) { targets[app.bundleIdentifier] = app }
+        }
+        return targets.values.sorted {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
     }
 
     /// 環境に合わせて Hyper+1 / 2 / 3 の初期おすすめアプリを選ぶ。
     func recommendedDefaults(from installedApps: [AppTarget]) -> (slot1: AppTarget, slot2: AppTarget, slot3: AppTarget) {
-        let fallback = HyperConfig()
-
         let slot1 = firstMatch(
             bundleIDs: [
                 KeyCodeCatalog.cursorBundleID,
                 KeyCodeCatalog.vsCodeBundleID,
                 "dev.zed.Zed",
                 "com.apple.dt.Xcode",
+                "com.apple.TextEdit",
+                "com.apple.Safari",
+                "com.apple.Terminal",
             ],
             in: installedApps
-        ) ?? fallback.slot1App
+        ) ?? installedApps.first ?? .unassigned
 
         let slot2 = firstMatch(
             bundleIDs: [
@@ -77,7 +93,7 @@ final class AppDiscoveryService {
                 "com.apple.Safari",
             ],
             in: installedApps
-        ) ?? fallback.slot2App
+        ) ?? .unassigned
 
         let slot3 = firstMatch(
             bundleIDs: [
@@ -88,25 +104,20 @@ final class AppDiscoveryService {
                 "com.apple.Terminal",
             ],
             in: installedApps
-        ) ?? fallback.slot3App
+        ) ?? .unassigned
 
         return (slot1, slot2, slot3)
     }
 
     @discardableResult
     func activate(_ target: AppTarget) async -> Bool {
+        guard !target.bundleIdentifier.isEmpty, target.bundleIdentifier != Self.guideBundleID else { return false }
         if let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleIdentifier).first {
             return runningApp.isActive || runningApp.activate(options: [.activateAllWindows])
         }
 
-        let appURL: URL?
-        if FileManager.default.fileExists(atPath: target.path) {
-            appURL = URL(fileURLWithPath: target.path)
-        } else {
-            appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleIdentifier)
-        }
-
-        guard let url = appURL else { return false }
+        guard let app = resolvedTarget(target) else { return false }
+        let url = URL(fileURLWithPath: app.path)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         do {

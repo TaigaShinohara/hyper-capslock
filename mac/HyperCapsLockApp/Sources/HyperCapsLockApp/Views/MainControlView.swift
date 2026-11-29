@@ -10,6 +10,11 @@ struct MainControlView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 header
+                if !appState.runtimeStatus.isOperational, let obstacle = appState.startObstacle {
+                    Text(obstacle)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 LiveTestBannerView(appState: appState)
             }
             .padding(18)
@@ -37,6 +42,7 @@ struct MainControlView: View {
         .onAppear { appState.refreshLoginItemStatus() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             appState.refreshLoginItemStatus()
+            if !appState.runtimeStatus.isOperational { appState.refreshSetup() }
         }
         .tint(AppTheme.teal)
     }
@@ -64,6 +70,7 @@ struct MainControlView: View {
                 } else {
                     Button("有効にする", action: appState.start)
                         .buttonStyle(.borderedProminent)
+                        .disabled(appState.startObstacle != nil)
                 }
             }
         }
@@ -81,7 +88,7 @@ struct MainControlView: View {
             Text("トリガーキー")
                 .font(.headline)
             TriggerSetupView(appState: appState)
-            Text("キーや対象を変えると停止します。画面ロック、スリープ、アプリの再起動、キーボードの接続変更のあとも、状態を確認して有効にしてください。")
+            Text("キーや対象を変えると停止します。ユーザーの切り替え、スリープ、アプリの再起動、キーボードの接続変更のあとも、状態を確認して有効にしてください。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -116,12 +123,12 @@ struct MainControlView: View {
                 shortcutDescription(
                     "Cursor のチャット",
                     keys: "C",
-                    detail: "Cursor が前面なら Command + L を送ります。それ以外では \(appState.config.slot1App.name) を前面にします。"
+                    detail: "Cursor が前面なら Command + L を送ります。それ以外では Cursor に切り替えます。"
                 )
             }
             .toggleStyle(.switch)
             .accessibilityLabel("Cursor のチャット（C）")
-            .accessibilityHint("Cursor に Command + L を送ります。それ以外のアプリでは、1 番のアプリを前面にします。")
+            .accessibilityHint("Cursor に Command + L を送ります。それ以外のアプリでは、Cursor に切り替えます。")
 
             Toggle(isOn: $appState.config.panelShortcutEnabled) {
                 shortcutDescription(
@@ -208,7 +215,7 @@ struct MainControlView: View {
                     Stepper(
                         "\(appState.config.tapThresholdMs) ミリ秒",
                         value: $appState.config.tapThresholdMs,
-                        in: 120...350,
+                        in: HyperConfig.tapThresholdRange,
                         step: 20
                     )
                 }

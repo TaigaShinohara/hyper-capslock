@@ -10,6 +10,11 @@ public enum OnboardingStep: String, Codable, Sendable, CaseIterable {
 
 /// アプリ切り替えスロット（Hyper+1/2/3）の対象アプリ情報。
 public struct AppTarget: Codable, Equatable, Hashable, Sendable {
+    public static let unassigned = AppTarget(name: "アプリを選択", bundleIdentifier: "", path: "")
+    public static let cursor = AppTarget(
+        name: "Cursor", bundleIdentifier: KeyCodeCatalog.cursorBundleID, path: "/Applications/Cursor.app"
+    )
+
     public var name: String
     public var bundleIdentifier: String
     public var path: String
@@ -51,6 +56,12 @@ public enum CapsLockReservedKey: String, Codable, CaseIterable, Sendable {
 
 /// Hyper CapsLock の設定モデル。
 public struct HyperConfig: Codable, Equatable, Sendable {
+    public static let tapThresholdRange = 120...1_000
+
+    public var hasHoldShortcuts: Bool {
+        starterEnabled || chatShortcutEnabled || panelShortcutEnabled || windowSplitEnabled
+            || navigationEnabled || passthroughUnassignedAsFourModifiers
+    }
     public var isEnabled: Bool
     public var onboardingStep: OnboardingStep
     public var starterEnabled: Bool
@@ -82,12 +93,8 @@ public struct HyperConfig: Codable, Equatable, Sendable {
         passthroughUnassignedAsFourModifiers: Bool = false,
         tapThresholdMs: Int = 200,
         launchAtLogin: Bool = false,
-        companionSoundEnabled: Bool = true,
-        slot1App: AppTarget = AppTarget(
-            name: "Cursor",
-            bundleIdentifier: KeyCodeCatalog.cursorBundleID,
-            path: "/Applications/Cursor.app"
-        ),
+        companionSoundEnabled: Bool = false,
+        slot1App: AppTarget = .cursor,
         slot2App: AppTarget = AppTarget(
             name: "Google Chrome",
             bundleIdentifier: "com.google.Chrome",
@@ -148,7 +155,7 @@ public struct HyperConfig: Codable, Equatable, Sendable {
             launchAtLogin: try values.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin,
             companionSoundEnabled: try values.decodeIfPresent(
                 Bool.self, forKey: .companionSoundEnabled
-            ) ?? defaults.companionSoundEnabled,
+            ) ?? (savedStep == .completed),
             slot1App: try values.decodeIfPresent(AppTarget.self, forKey: .slot1App) ?? defaults.slot1App,
             slot2App: try values.decodeIfPresent(AppTarget.self, forKey: .slot2App) ?? defaults.slot2App,
             slot3App: try values.decodeIfPresent(AppTarget.self, forKey: .slot3App) ?? defaults.slot3App

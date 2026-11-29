@@ -5,8 +5,19 @@ struct MenuBarView: View {
     var appState: AppState
     let openMainWindow: () -> Void
 
+    private var openWindowLabel: String {
+        let completed = appState.config.onboardingStep == .completed
+        if appState.systemPauseReason != nil && (!appState.canResumeFromMenu || appState.startObstacle != nil || !appState.isAccessibilityTrusted) {
+            return completed ? "設定を開いて再開" : "セットアップを開いて再開"
+        }
+        return completed ? "設定を開く" : "セットアップを開く"
+    }
+
     var body: some View {
-        Text("\(appState.runtimeStatus.title) · \(appState.config.triggerMode.title)")
+        Text("\(appState.runtimeTitle) · \(appState.config.triggerMode.title)")
+        if let issue = appState.runtimeIssues.first(where: { $0.id == "window-placement" }) {
+            Text(issue.title + "：" + issue.detail)
+        }
         Divider()
 
         switch appState.runtimeStatus {
@@ -17,12 +28,13 @@ struct MenuBarView: View {
         case .stopped, .blocked:
             if appState.canResumeFromMenu {
                 Button("再開", action: appState.resumeFromMenu)
+                    .disabled(appState.startObstacle != nil || !appState.isAccessibilityTrusted)
             }
         case .waitingForPermission:
             EmptyView()
         }
 
-        Button(appState.config.onboardingStep == .completed ? "設定を開く" : "セットアップを開く", action: openMainWindow)
+        Button(openWindowLabel, action: openMainWindow)
 
         if !appState.isAccessibilityTrusted {
             Button("アクセシビリティを許可…", action: appState.requestAccessibilityPermission)

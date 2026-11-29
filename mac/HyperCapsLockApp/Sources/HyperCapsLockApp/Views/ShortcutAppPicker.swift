@@ -24,13 +24,18 @@ struct ShortcutAppPicker: View {
                 }
             )) {
                 if !appState.installedApps.contains(where: { $0.bundleIdentifier == target.bundleIdentifier }) {
-                    Text(target.name).tag(target.bundleIdentifier)
+                    Text(target.bundleIdentifier.isEmpty ? "アプリを選択" : "\(target.name)（見つかりません）")
+                        .tag(target.bundleIdentifier)
                 }
                 ForEach(appState.installedApps, id: \.bundleIdentifier) { app in
                     Text(app.name).tag(app.bundleIdentifier)
                 }
             }
             .labelsHidden()
+            Button("参照…") {
+                if let app = appState.chooseApplication() { target = app }
+            }
+            .accessibilityLabel("数字キー \(slot) のアプリをファイルから選ぶ")
         }
     }
 }
