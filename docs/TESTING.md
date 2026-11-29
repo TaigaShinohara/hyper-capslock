@@ -17,6 +17,8 @@ Mac と Windows の実機では、まだ押して確認していない。
 
 リポジトリのルートで `swift test --package-path mac/HyperCapsLockApp` と `python3 -m unittest discover -s tests` を実行する。Kanata の C／T・Enter 抑止と Esc 直後の再押下は `node --test tests/kanata-regression.mjs` で確認できる。Node.js 20 以降と、バージョンを固定した公式シミュレーターを取得するためのネットワーク接続を使う。Windows の PR 検証では、空白を含む導入先で GUI 版 Kanata の設定をコマンドプロンプトから検査する。AutoHotkey v2 は構文、Enter、Cursor・VS Code・外部端末・ブラウザでの C／T の宛先判定を検査する。Office キーの復元はテスト専用の一時 HKCU キーで、未設定・元の値の種類・別の値やサブキー・変更競合を確認する。
 
+Windows CI では、Cursor・Code・Windows Terminal・Chrome と同じ実行ファイル名を持つテスト用ウィンドウを実際に前面にして、C／T の処理を呼び出す。各ウィンドウが受け取った Ctrl+L、Ctrl+J の回数と、T を遮断したときにフォーカスが維持されることを照合する。実アプリのチャット・パネル表示、タスクバーのピンの位置、物理キーと IME の組み合わせは下の実機手順で確認する。
+
 ## macOS ネイティブアプリ
 
 1. 標準のキーボードで初回画面を開く。権限を許可したあとも、有効にするまでは CapsLock の動作が変わらないことを確認する。「有効にせず設定を開く」でも停止中になる。
