@@ -1,4 +1,6 @@
 #Requires AutoHotkey v2.0
+#Warn All, StdOut
+OnError((problem, mode) => (FileAppend(problem.Message " at line " problem.Line "`n", "**"), ExitApp(1)))
 ; Exercise the production C/T dispatcher with a known foreground executable.
 SetTimer TestEditor, -10
 #Include ..\windows\autohotkey\HyperCapsLock.ahk

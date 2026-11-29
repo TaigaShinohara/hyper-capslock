@@ -71,6 +71,7 @@ jobs:
           Write-Host "Checking the exit code for an invalid configuration"
           & $guideCheck
           if ($LASTEXITCODE -ne 1) { throw "The guide command did not report the invalid configuration" }
+          exit 0
 
       - name: Validate AutoHotkey and test Enter and editor shortcuts
         timeout-minutes: 2
@@ -78,9 +79,12 @@ jobs:
         run: |
           $ahk = Join-Path $env:RUNNER_TEMP 'ahk'
           $exe = Get-ChildItem $ahk -Recurse -Filter AutoHotkey64.exe -File | Select-Object -First 1
+          Write-Host "Validating the application script"
           & $exe.FullName /ErrorStdOut /Validate windows/autohotkey/HyperCapsLock.ahk | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "AutoHotkey validation failed" }
+          Write-Host "Testing Enter and NumpadEnter"
           & $exe.FullName /ErrorStdOut tests/enter-regression.ahk | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "AutoHotkey Enter regression failed" }
+          Write-Host "Testing editor shortcuts"
           & $exe.FullName /ErrorStdOut tests/editor-regression.ahk | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "AutoHotkey editor shortcut regression failed" }

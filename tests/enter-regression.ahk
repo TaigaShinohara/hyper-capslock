@@ -1,4 +1,6 @@
 #Requires AutoHotkey v2.0
+#Warn All, StdOut
+OnError((problem, mode) => (FileAppend(problem.Message " at line " problem.Line "`n", "**"), ExitApp(1)))
 ; Run on the disposable Windows runner. Exercise the predicates used by #HotIf.
 SetTimer TestEnter, -10
 #Include ..\windows\autohotkey\HyperCapsLock.ahk
