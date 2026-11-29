@@ -7,7 +7,7 @@ https://manual.raycast.com/hyper-key
 
 `Hyper+Space` を Raycast に登録しても、Spotlight（`Command+Space`）はそのまま残る。置き換えではない。
 
-Mac と Windows の実機では、まだ押して確認していない。
+RaycastとKarabinerを組み合わせた物理キーでの操作は未確認。
 
 ## 登録してよいキー
 
