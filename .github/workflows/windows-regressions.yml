@@ -27,7 +27,7 @@ jobs:
         run: ./tests/office-key-regression.ps1
       - name: Replay Windows key sequences
         run: node --test tests/kanata-regression.mjs
-      - name: Check native Kanata and AutoHotkey configurations
+      - name: Download verified native keyboard tools
         shell: pwsh
         run: |
           function Get-CheckedArchive($name, $url, $sha) {
@@ -39,10 +39,20 @@ jobs:
             return $dir
           }
           $kanata = Get-CheckedArchive kanata 'https://github.com/jtroo/kanata/releases/download/v1.12.0/windows-binaries-x64.zip' '13947ed78cfa3284bfef854e3c542c74ab366236b72fd9f7e039f8638deead9d'
+          $ahk = Get-CheckedArchive ahk 'https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.33/AutoHotkey_2.0.33.zip' '6764462eef507850500c372453841512da503d9bfdabe0130f8fb6ddc8af6b49'
+      - name: Check native Kanata configuration
+        shell: pwsh
+        run: |
+          $kanata = Join-Path $env:RUNNER_TEMP 'kanata'
           $exe = Get-ChildItem $kanata -Recurse -Filter kanata_windows_tty_winIOv2_x64.exe -File | Select-Object -First 1
           & $exe.FullName --cfg windows/kanata/hyper-capslock.kbd --check
           if ($LASTEXITCODE -ne 0) { throw "Kanata config check failed" }
 
+      - name: Test the documented Kanata command in a path with spaces
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $kanata = Join-Path $env:RUNNER_TEMP 'kanata'
           $gui = Get-ChildItem $kanata -Recurse -Filter kanata_windows_gui_winIOv2_x64.exe -File | Select-Object -First 1
           $installDir = New-Item -ItemType Directory -Path (Join-Path $env:USERPROFILE 'Hyper CapsLock')
           Copy-Item -LiteralPath $gui.FullName -Destination (Join-Path $installDir.FullName 'kanata.exe')
@@ -54,13 +64,19 @@ jobs:
           start "" /wait "%USERPROFILE%\Hyper CapsLock\kanata.exe" --cfg "%USERPROFILE%\Hyper CapsLock\hyper-capslock.kbd" --check
           exit /b %ERRORLEVEL%
           '@ | Set-Content -LiteralPath $guideCheck -Encoding ascii
+          Write-Host "Checking the installed configuration with the GUI binary"
           & $guideCheck
           if ($LASTEXITCODE -ne 0) { throw "The guide command rejected the shipped configuration" }
           '(invalid-configuration)' | Set-Content -LiteralPath $installedConfig -Encoding ascii
+          Write-Host "Checking the exit code for an invalid configuration"
           & $guideCheck
           if ($LASTEXITCODE -ne 1) { throw "The guide command did not report the invalid configuration" }
 
-          $ahk = Get-CheckedArchive ahk 'https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.33/AutoHotkey_2.0.33.zip' '6764462eef507850500c372453841512da503d9bfdabe0130f8fb6ddc8af6b49'
+      - name: Validate AutoHotkey and test Enter and editor shortcuts
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ahk = Join-Path $env:RUNNER_TEMP 'ahk'
           $exe = Get-ChildItem $ahk -Recurse -Filter AutoHotkey64.exe -File | Select-Object -First 1
           & $exe.FullName /ErrorStdOut /Validate windows/autohotkey/HyperCapsLock.ahk | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "AutoHotkey validation failed" }
