@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct HidKeyMappingEntry: Codable, Equatable, Sendable {
@@ -48,9 +49,24 @@ public struct HidMappingJournal: Codable {
 }
 
 public protocol HidMappingJournalStore {
+    /// The returned descriptor holds the exclusive lock until its last reference is released.
+    func acquireOwnership() throws -> FileHandle?
     func load() throws -> HidMappingJournal?
     func save(_ journal: HidMappingJournal) throws
     func clear() throws
+}
+
+public enum HidMappingOwnership {
+    public static func acquire(at url: URL) throws -> FileHandle? {
+        let fd = open(url.path, O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDWR, 0o600)
+        guard fd >= 0 else { throw HidMappingError.journalUnavailable }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK { return nil }
+            throw HidMappingError.journalUnavailable
+        }
+        return handle
+    }
 }
 
 public enum HidMappingError: Error, LocalizedError, Equatable {
@@ -61,6 +77,7 @@ public enum HidMappingError: Error, LocalizedError, Equatable {
     case unsupportedReservedKey
     case bootSessionUnavailable
     case journalUnavailable
+    case mappingInUse
     case restorationPending
     case mappingChanged
     case writeUnverified
@@ -81,6 +98,8 @@ public enum HidMappingError: Error, LocalizedError, Equatable {
             "現在の起動セッションを確認できませんでした。"
         case .journalUnavailable:
             "割り当ての復元記録を確認できませんでした。"
+        case .mappingInUse:
+            "別の Hyper CapsLock がキー変換中です。そちらを一時停止してから再試行してください。"
         case .restorationPending:
             "前回の割り当ての状態を確認できません。復元を再試行するか、Mac を再起動してください。"
         case .mappingChanged:
@@ -100,6 +119,7 @@ public final class HidutilPlan {
 
     private let store: any HidMappingStore
     private let journalStore: any HidMappingJournalStore
+    private var ownership: FileHandle?
     private let bootSession: () throws -> UUID
 
     public init(
@@ -121,12 +141,17 @@ public final class HidutilPlan {
     }
 
     public func preflight(deviceID: UInt64, reservedUsage: UInt64) throws {
+        guard let lease = try journalStore.acquireOwnership() else { throw HidMappingError.mappingInUse }
+        defer { withExtendedLifetime(lease) {} }
         try ensureJournalIsClear()
         _ = try bootSession()
         _ = try baseline(for: deviceID, reservedUsage: reservedUsage)
     }
 
     public func apply(deviceID: UInt64, reservedUsage: UInt64) throws {
+        guard ownership == nil, let lease = try journalStore.acquireOwnership() else {
+            throw HidMappingError.mappingInUse
+        }
         try ensureJournalIsClear()
         let session = try bootSession()
         let before = try baseline(for: deviceID, reservedUsage: reservedUsage)
@@ -139,6 +164,7 @@ public final class HidutilPlan {
         )
         let expected = try HidKeyboardSnapshot(id: deviceID, mappings: before + [entry]).mappings
         try journalStore.save(journal)
+        ownership = lease
 
         // Check again after journaling, before replacing the service's mapping array.
         do {
@@ -147,6 +173,7 @@ public final class HidutilPlan {
             }
         } catch {
             try journalStore.clear()
+            ownership = nil
             throw error
         }
 
@@ -159,7 +186,7 @@ public final class HidutilPlan {
     }
 
     public func validateActiveMapping() throws {
-        guard let journal = try loadJournal(),
+        guard ownership != nil, let journal = try loadJournal(),
               journal.writeConfirmed,
               try bootSession() == journal.bootSession else {
             throw HidMappingError.mappingChanged
@@ -183,6 +210,16 @@ public final class HidutilPlan {
     }
 
     public func restore() throws {
+        guard ownership != nil || hasPendingRestoration else { return }
+        if ownership == nil {
+            guard let lease = try journalStore.acquireOwnership() else { return }
+            ownership = lease
+        }
+        try restoreLocked()
+        ownership = nil
+    }
+
+    private func restoreLocked() throws {
         guard let journal = try loadJournal() else { return }
         guard try bootSession() == journal.bootSession else {
             try journalStore.clear()

@@ -76,12 +76,12 @@ final class EventTapService: @unchecked Sendable {
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: CGEventMask(mask),
-            callback: { proxy, type, event, refcon in
+            callback: { _, type, event, refcon in
                 guard let refcon else {
                     return Unmanaged.passUnretained(event)
                 }
                 let service = Unmanaged<EventTapService>.fromOpaque(refcon).takeUnretainedValue()
-                return service.handleCGEvent(proxy: proxy, type: type, event: event)
+                return service.handleCGEvent(type: type, event: event)
             },
             userInfo: refcon
         ) else {
@@ -119,12 +119,16 @@ final class EventTapService: @unchecked Sendable {
 
     // MARK: - Event Handling
 
-    private func handleCGEvent(
-        proxy: CGEventTapProxy,
+    func handleCGEvent(
         type: CGEventType,
         event: CGEvent
     ) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            lock.lock()
+            let releases = engine.reset()
+            lock.unlock()
+            executeActions(releases)
+            onDecisionFeedback?(false, nil)
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }

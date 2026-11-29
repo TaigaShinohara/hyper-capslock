@@ -109,7 +109,7 @@ public struct HyperDecision: Sendable, Equatable {
 /// CapsLock 単押し Esc / 長押し Hyper を判定する純粋ステートマシン。
 public final class HyperEngine: @unchecked Sendable {
     private enum InterceptedKeyMode: Equatable {
-        case mappedKey(outputKeyCode: Int, modifiers: HyperModifierFlags)
+        case mappedKey(outputKeyCode: Int, modifiers: HyperModifierFlags, repeats: Bool = true)
         case consumedOnly
     }
 
@@ -117,6 +117,8 @@ public final class HyperEngine: @unchecked Sendable {
     private var triggerDownTimestampMs: Int64 = 0
     private var hasPressedOtherKey: Bool = false
     private var activeInterceptedKeys: [Int: InterceptedKeyMode] = [:]
+
+    private var passedDownKeys: Set<Int> = []
 
     public var isHolding: Bool {
         activeTriggerKeyCode != nil
@@ -126,6 +128,8 @@ public final class HyperEngine: @unchecked Sendable {
 
     public func reset() -> [HyperAction] {
         let releaseActions = flushPressedMappedKeys()
+        activeInterceptedKeys.removeAll()
+        passedDownKeys.removeAll()
         activeTriggerKeyCode = nil
         triggerDownTimestampMs = 0
         hasPressedOtherKey = false
@@ -141,27 +145,32 @@ public final class HyperEngine: @unchecked Sendable {
             return handleTriggerEvent(input, config: config)
         }
 
-        // トリガー押下中に変換開始したキーの keyUp は、トリガー状態に関わらず対で解放・消費する
-        if input.kind == .keyUp, let mode = activeInterceptedKeys.removeValue(forKey: input.keyCode) {
-            switch mode {
-            case let .mappedKey(outputKeyCode, modifiers):
-                return HyperDecision(
-                    shouldConsume: true,
-                    actions: [.sendKey(keyCode: outputKeyCode, kind: .keyUp, modifiers: modifiers)],
-                    isHoldingHyper: isHolding
-                )
-            case .consumedOnly:
-                return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: isHolding)
+        if input.kind == .keyUp {
+            passedDownKeys.remove(input.keyCode)
+            guard let mode = activeInterceptedKeys.removeValue(forKey: input.keyCode) else {
+                if isHolding { hasPressedOtherKey = true }
+                return HyperDecision(shouldConsume: false, isHoldingHyper: isHolding)
             }
+            if case let .mappedKey(code, modifiers, _) = mode {
+                return HyperDecision(shouldConsume: true, actions: [.sendKey(keyCode: code, kind: .keyUp, modifiers: modifiers)], isHoldingHyper: isHolding)
+            }
+            return HyperDecision(shouldConsume: true, isHoldingHyper: isHolding)
         }
 
-        guard isHolding else {
-            return HyperDecision(shouldConsume: false, actions: [], isHoldingHyper: false)
+        if input.isAutorepeat, let mode = activeInterceptedKeys[input.keyCode] {
+            if case let .mappedKey(code, modifiers, true) = mode {
+                return HyperDecision(shouldConsume: true, actions: [.sendKey(keyCode: code, kind: .keyDown, modifiers: modifiers)], isHoldingHyper: isHolding)
+            }
+            return HyperDecision(shouldConsume: true, isHoldingHyper: isHolding)
         }
 
-        if input.keyCode == KeyCodeCatalog.f18 || input.keyCode == KeyCodeCatalog.f19 || input.keyCode == KeyCodeCatalog.f20 {
-            if input.kind == .keyDown { hasPressedOtherKey = true }
-            return HyperDecision(shouldConsume: false, isHoldingHyper: true)
+        // A fresh down starts a new physical press even if its previous up was missed.
+        activeInterceptedKeys.removeValue(forKey: input.keyCode)
+        let isFunctionKey = [KeyCodeCatalog.f18, KeyCodeCatalog.f19, KeyCodeCatalog.f20].contains(input.keyCode)
+        if !isHolding || input.isAutorepeat || isFunctionKey {
+            if isHolding { hasPressedOtherKey = true }
+            passedDownKeys.insert(input.keyCode)
+            return HyperDecision(shouldConsume: false, isHoldingHyper: isHolding)
         }
 
         return handleKeyWhileHolding(input, config: config)
@@ -178,12 +187,13 @@ public final class HyperEngine: @unchecked Sendable {
         switch input.kind {
         case .keyDown:
             if input.isAutorepeat {
-                return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: true)
+                return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: isHolding)
             }
             if activeTriggerKeyCode == nil {
+                passedDownKeys.remove(input.keyCode)
                 activeTriggerKeyCode = input.keyCode
                 triggerDownTimestampMs = input.timestampMs
-                hasPressedOtherKey = false
+                hasPressedOtherKey = !passedDownKeys.isEmpty
             }
             return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: true)
 
@@ -223,18 +233,11 @@ public final class HyperEngine: @unchecked Sendable {
     }
 
     private func handleKeyWhileHolding(_ input: HyperKeyInput, config: HyperConfig) -> HyperDecision {
-        guard input.kind == .keyDown else {
-            return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: true)
-        }
-
         hasPressedOtherKey = true
 
         // 1. 安全ルール: Hyper + ピリオドは常時ブロック（sysdiagnose 誤爆防止）
         if input.keyCode == KeyCodeCatalog.period {
             activeInterceptedKeys[input.keyCode] = .consumedOnly
-            if input.isAutorepeat {
-                return HyperDecision(shouldConsume: true, isHoldingHyper: true)
-            }
             return HyperDecision(
                 shouldConsume: true,
                 actions: [.blocked(reason: "診断ショートカット誤爆を防止", inputKeyCode: input.keyCode)],
@@ -256,21 +259,8 @@ public final class HyperEngine: @unchecked Sendable {
         if config.windowSplitEnabled {
             if input.keyCode == KeyCodeCatalog.q || input.keyCode == KeyCodeCatalog.w {
                 activeInterceptedKeys[input.keyCode] = .consumedOnly
-                if input.isAutorepeat {
-                    return HyperDecision(shouldConsume: true, isHoldingHyper: true)
-                }
                 let side: WindowSnapSide = (input.keyCode == KeyCodeCatalog.q) ? .leftHalf : .rightHalf
-                let label = (side == .leftHalf) ? "ウィンドウを左半分へ" : "ウィンドウを右半分へ"
-                return HyperDecision(
-                    shouldConsume: true,
-                    actions: [.snapWindow(side)],
-                    isHoldingHyper: true,
-                    feedback: HyperFeedbackEvent(
-                        summary: "Hyper+\(KeyCodeCatalog.displayName(for: input.keyCode)) → \(label)",
-                        detail: "ウィンドウ配置",
-                        isSuccess: true
-                    )
-                )
+                return HyperDecision(shouldConsume: true, actions: [.snapWindow(side)], isHoldingHyper: true)
             }
         }
 
@@ -289,7 +279,7 @@ public final class HyperEngine: @unchecked Sendable {
                 shouldConsume: true,
                 actions: [.sendKey(keyCode: input.keyCode, kind: .keyDown, modifiers: .hyperFour)],
                 isHoldingHyper: true,
-                feedback: input.isAutorepeat ? nil : HyperFeedbackEvent(
+                feedback: HyperFeedbackEvent(
                     summary: "Hyper+\(KeyCodeCatalog.displayName(for: input.keyCode))（4修飾パススルー）",
                     detail: "Cmd+Ctrl+Opt+Shift と一緒に送信",
                     isSuccess: true
@@ -299,9 +289,6 @@ public final class HyperEngine: @unchecked Sendable {
 
         // 既定: 安全のため未割り当てキーは無効化（誤爆防止）
         activeInterceptedKeys[input.keyCode] = .consumedOnly
-        if input.isAutorepeat {
-            return HyperDecision(shouldConsume: true, isHoldingHyper: true)
-        }
         return HyperDecision(
             shouldConsume: true,
             actions: [.blocked(reason: "未割り当てキーを安全ガード", inputKeyCode: input.keyCode)],
@@ -319,13 +306,13 @@ public final class HyperEngine: @unchecked Sendable {
         case KeyCodeCatalog.c where config.chatShortcutEnabled:
             let frontID = input.frontmostBundleIdentifier
             if frontID == KeyCodeCatalog.cursorBundleID {
-                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.l, modifiers: .command)
+                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.l, modifiers: .command, repeats: false)
                 activeInterceptedKeys[input.keyCode] = mode
                 return HyperDecision(
                     shouldConsume: true,
                     actions: [.sendKey(keyCode: KeyCodeCatalog.l, kind: .keyDown, modifiers: .command)],
                     isHoldingHyper: true,
-                    feedback: input.isAutorepeat ? nil : HyperFeedbackEvent(
+                    feedback: HyperFeedbackEvent(
                         summary: "Hyper+C → Cursor に ⌘L を送信",
                         detail: "Command+L を送信",
                         isSuccess: true
@@ -333,9 +320,6 @@ public final class HyperEngine: @unchecked Sendable {
                 )
             } else {
                 activeInterceptedKeys[input.keyCode] = .consumedOnly
-                if input.isAutorepeat {
-                    return HyperDecision(shouldConsume: true, isHoldingHyper: true)
-                }
                 return HyperDecision(
                     shouldConsume: true,
                     actions: [.activateApp(config.slot1App)],
@@ -351,13 +335,13 @@ public final class HyperEngine: @unchecked Sendable {
         case KeyCodeCatalog.t where config.panelShortcutEnabled:
             let frontID = input.frontmostBundleIdentifier
             if frontID == KeyCodeCatalog.cursorBundleID || frontID == KeyCodeCatalog.vsCodeBundleID {
-                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.j, modifiers: .command)
+                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.j, modifiers: .command, repeats: false)
                 activeInterceptedKeys[input.keyCode] = mode
                 return HyperDecision(
                     shouldConsume: true,
                     actions: [.sendKey(keyCode: KeyCodeCatalog.j, kind: .keyDown, modifiers: .command)],
                     isHoldingHyper: true,
-                    feedback: input.isAutorepeat ? nil : HyperFeedbackEvent(
+                    feedback: HyperFeedbackEvent(
                         summary: "Hyper+T → ⌘J を送信",
                         detail: "Command+J を送信",
                         isSuccess: true
@@ -365,9 +349,6 @@ public final class HyperEngine: @unchecked Sendable {
                 )
             } else {
                 activeInterceptedKeys[input.keyCode] = .consumedOnly
-                if input.isAutorepeat {
-                    return HyperDecision(shouldConsume: true, isHoldingHyper: true)
-                }
                 return HyperDecision(
                     shouldConsume: true,
                     actions: [.blocked(reason: "エディタ以外のため Hyper+T を無視", inputKeyCode: input.keyCode)],
@@ -384,9 +365,6 @@ public final class HyperEngine: @unchecked Sendable {
             guard config.starterEnabled else { return nil }
             if config.onboardingStep == .starter && input.keyCode != KeyCodeCatalog.num1 { return nil }
             activeInterceptedKeys[input.keyCode] = .consumedOnly
-            if input.isAutorepeat {
-                return HyperDecision(shouldConsume: true, isHoldingHyper: true)
-            }
             let slot: Int
             switch input.keyCode {
             case KeyCodeCatalog.num1: slot = 1
@@ -445,7 +423,7 @@ public final class HyperEngine: @unchecked Sendable {
             shouldConsume: true,
             actions: [.sendKey(keyCode: mapped.outputCode, kind: .keyDown, modifiers: mapped.modifiers)],
             isHoldingHyper: true,
-            feedback: input.isAutorepeat ? nil : HyperFeedbackEvent(
+            feedback: HyperFeedbackEvent(
                 summary: "Hyper+\(KeyCodeCatalog.displayName(for: input.keyCode)) → \(mapped.label)",
                 detail: "移動キー",
                 isSuccess: true
@@ -455,12 +433,12 @@ public final class HyperEngine: @unchecked Sendable {
 
     private func flushPressedMappedKeys() -> [HyperAction] {
         var actions: [HyperAction] = []
-        for (_, mode) in activeInterceptedKeys {
-            if case let .mappedKey(outputKeyCode, modifiers) = mode {
+        for (keyCode, mode) in activeInterceptedKeys {
+            if case let .mappedKey(outputKeyCode, modifiers, _) = mode {
                 actions.append(.sendKey(keyCode: outputKeyCode, kind: .keyUp, modifiers: modifiers))
+                activeInterceptedKeys[keyCode] = .consumedOnly
             }
         }
-        activeInterceptedKeys.removeAll()
         return actions
     }
 }

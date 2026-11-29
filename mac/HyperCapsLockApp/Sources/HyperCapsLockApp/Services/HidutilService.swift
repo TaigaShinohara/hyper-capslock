@@ -17,14 +17,12 @@ final class HidutilService {
     private let defaults: UserDefaults
     private let store: SystemHidMappingStore
     private let plan: HidutilPlan
-    private let journalStore: FileHidMappingJournalStore
 
     init(defaults: UserDefaults = .standard) {
         let store = SystemHidMappingStore()
         let journalStore = FileHidMappingJournalStore()
         self.defaults = defaults
         self.store = store
-        self.journalStore = journalStore
         self.plan = HidutilPlan(
             store: store,
             journalStore: journalStore,
@@ -43,9 +41,7 @@ final class HidutilService {
     }
 
     func apply(deviceID: UInt64, reservedUsage: UInt64) throws {
-        try journalStore.withMutationLock {
-            try plan.apply(deviceID: deviceID, reservedUsage: reservedUsage)
-        }
+        try plan.apply(deviceID: deviceID, reservedUsage: reservedUsage)
     }
 
     func validateActiveMapping() throws {
@@ -53,10 +49,7 @@ final class HidutilService {
     }
 
     func restore() throws {
-        guard plan.hasPendingRestoration else { return }
-        try journalStore.withMutationLock {
-            try plan.restore()
-        }
+        try plan.restore()
     }
 
     func legacyMappingNeedsAttention() throws -> Bool {
@@ -179,7 +172,7 @@ private final class SystemHidMappingStore: HidMappingStore {
 private struct FileHidMappingJournalStore: HidMappingJournalStore {
     private let fileManager = FileManager.default
 
-    func withMutationLock(_ operation: () throws -> Void) throws {
+    func acquireOwnership() throws -> FileHandle? {
         let folder = try fileURL().deletingLastPathComponent()
         do {
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -187,14 +180,7 @@ private struct FileHidMappingJournalStore: HidMappingJournalStore {
             throw HidMappingError.journalUnavailable
         }
         let lock = folder.appendingPathComponent("caps-lock-mapping.lock")
-        let descriptor = open(lock.path, O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDWR, 0o600)
-        guard descriptor >= 0 else { throw HidMappingError.journalUnavailable }
-        defer { close(descriptor) }
-
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            throw errno == EWOULDBLOCK ? HidMappingError.restorationPending : HidMappingError.journalUnavailable
-        }
-        try operation()
+        return try HidMappingOwnership.acquire(at: lock)
     }
 
     func load() throws -> HidMappingJournal? {

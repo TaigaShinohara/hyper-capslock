@@ -56,15 +56,13 @@ final class AppState {
                 companionSoundService.setEnabled(config.companionSoundEnabled)
                 if config.companionSoundEnabled { previewCompanionSound() }
             }
-            if config.launchAtLogin != oldValue.launchAtLogin {
-                applyLaunchAtLogin(config.launchAtLogin)
-            }
             if config.slot1App != oldValue.slot1App || config.starterEnabled != oldValue.starterEnabled {
                 clearStarterTrial()
             }
         }
     }
 
+    private(set) var loginItemStatus = SMAppService.Status.notRegistered
     private(set) var isAccessibilityTrusted = false
     private(set) var runtimeStatus: HyperRuntimeStatus = .stopped
     private(set) var isHoldingHyper = false
@@ -109,6 +107,7 @@ final class AppState {
             config.slot3App = defaults.slot3
         }
 
+        refreshLoginItemStatus()
         wireCallbacks()
         observeSystemLifecycle()
         observeEscapeTest()
@@ -420,7 +419,7 @@ final class AppState {
                 guard let self, self.runtimeStatus.isOperational else { return }
                 self.isHoldingHyper = holding
                 if let feedback {
-                    self.recentFeedbacks = Array(([feedback] + self.recentFeedbacks).prefix(6))
+                    self.recordFeedback(feedback)
                 }
             }
         }
@@ -434,9 +433,13 @@ final class AppState {
         eventTapService.onSnapWindow = { [weak self] side in
             Task { @MainActor [weak self] in
                 guard let self, self.runtimeStatus.isOperational else { return }
-                self.windowManager.snapFrontmostWindow(to: side)
+                self.recordFeedback(self.windowManager.snapFrontmostWindow(to: side))
             }
         }
+    }
+
+    private func recordFeedback(_ feedback: HyperFeedbackEvent) {
+        recentFeedbacks = Array(([feedback] + recentFeedbacks).prefix(6))
     }
 
     private func syncEventTapConfig() {
@@ -541,8 +544,22 @@ final class AppState {
         runtimeIssues.removeAll { $0.id == id }
     }
 
-    private func applyLaunchAtLogin(_ enabled: Bool) {
-        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+    func refreshLoginItemStatus() {
+        loginItemStatus = SMAppService.mainApp.status
+        let enabled = loginItemStatus == .enabled
+        if config.launchAtLogin != enabled { config.launchAtLogin = enabled }
+    }
+
+    func openLoginItemSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
+    func applyLaunchAtLogin(_ enabled: Bool) {
+        defer { refreshLoginItemStatus() }
+        guard Bundle.main.bundleURL.pathExtension == "app" else {
+            setIssue(id: "launch-at-login", title: "ログイン時の起動を変更できませんでした", detail: "ビルドした .app を開いてください。")
+            return
+        }
         do {
             if enabled {
                 try SMAppService.mainApp.register()

@@ -13,6 +13,10 @@ Mac と Windows の実機では、まだ押して確認していない。
 - `CapsLock` を1秒押して、何も押さずに離しても、Office もスタートメニューも開かない。
 - `CapsLock` を押したまま 200ミリ秒以内に、割り当てていない `Space`（macOS では H は隠すことがあるので `Space`）を押して離しても、`Esc` は出ない。第2弾を入れる前の H でも、`Esc` は出ない。Kanata の右 Alt は、この確認に使わない。長押しの判定の対象外。
 
+## 自動回帰テスト
+
+リポジトリのルートで `swift test --package-path mac/HyperCapsLockApp` と `python3 -m unittest discover -s tests` を実行する。Kanata の Enter 抑止と Esc 直後の再押下は `node --test tests/kanata-regression.mjs` で確認できる。Node.js 20 以降と、バージョンを固定した公式シミュレーターを取得するためのネットワーク接続を使う。Windows の PR 検証では Kanata の構文検査と AutoHotkey v2 の構文・Enter 判定も実行する。
+
 ## macOS ネイティブアプリ
 
 1. 標準のキーボードで初回画面を開く。権限を許可したあとも、有効にするまでは CapsLock の動作が変わらないことを確認する。「有効にせず設定を開く」でも停止中になる。
@@ -44,6 +48,10 @@ Mac と Windows の実機では、まだ押して確認していない。
 3. `caps_lock` と出たキーだけを、ルール `1. コア` に任せる。`japanese_eisuu` と出たキーを Hyper にしたいときだけ、ルール `6. 任意・JIS` を「Enable」する。両方のキーを Hyper にしたくないなら、出なかった方のルールは「Enable」しない。
 4. 英数キーを `Shift` と一緒に押したときの本来の動作（大文字固定になるキーボードがある）は、ルールを「Enable」すると上書きされる。大文字固定が要るあいだは、そのルールを外す。
 5. 手順 1 の 7〜12 と同じ期待で、チャット、パネル、アプリの切り替えを見る。`Hyper+T` でバッククォートは出ない。
+
+## Windows 共通
+
+Windows の両方式で、送信機能のないテキストエディタを使って確認する。通常の Enter とテンキー Enter では改行でき、Hyper と併用した場合は改行されないことを確かめる。Hyper を先に離し、Enter を押し続けた場合も、次に押し直すまで改行されないことを確認する。
 
 ## 3. Windows・US 配列（Kanata）
 

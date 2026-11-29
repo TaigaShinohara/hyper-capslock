@@ -1,6 +1,7 @@
 """Shared core for HyperCapsLock. GUI-less: the CLI (and any future
 front-end) must go through this module — no second implementation."""
-import hashlib, json, os, shutil, uuid
+import hashlib, json, os, shutil, tempfile, uuid
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -60,7 +61,7 @@ def file_inventory():
 def installed_state():
     home=state_home(); res={}
     for plat,pairs in PLATFORM_FILES.items():
-        res[plat]=[{"target":dst,"installed":(home/dst).exists()} for _,dst in pairs]
+        res[plat]=[{"target":dst,"installed":(home/dst).is_file()} for _,dst in pairs]
     return res
 
 def status():
@@ -70,11 +71,16 @@ def status():
 
 def _history_path(): return state_home()/".hypercapslock"/"history.jsonl"
 
+def _history_record(event, detail):
+    return {"at": _now(), "event": event, "detail": detail, "request_id": uuid.uuid4().hex[:12]}
+
+
 def record_history(event, detail):
-    hp=_history_path(); hp.parent.mkdir(parents=True, exist_ok=True)
-    rec={"at":_now(),"event":event,"detail":detail,"request_id":uuid.uuid4().hex[:12]}
-    with hp.open("a",encoding="utf-8") as f: f.write(json.dumps(rec,ensure_ascii=False)+"\n")
-    return rec
+    record = _history_record(event, detail)
+    with _state_lock(), _history_path().open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
+
 
 def history(limit=20):
     hp=_history_path()
@@ -83,47 +89,114 @@ def history(limit=20):
     return lines[-limit:]
 
 def _idem_path(): return state_home()/".hypercapslock"/"idempotency.json"
-def _idem_get(key):
-    p=_idem_path()
-    if not key or not p.exists(): return None
-    try: return json.loads(p.read_text(encoding="utf-8")).get(key)
-    except Exception: return None
-def _idem_put(key, result):
-    if not key: return
-    p=_idem_path(); p.parent.mkdir(parents=True, exist_ok=True)
-    data={}
-    if p.exists():
-        try: data=json.loads(p.read_text(encoding="utf-8"))
-        except Exception: data={}
-    data[key]=result; p.write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
+
+
+@contextmanager
+def _state_lock():
+    directory = _history_path().parent
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / "operations.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        # Closing the descriptor releases the OS lock, including on process exit.
+        yield
+
+
+def _publish_files(changes):
+    """Stage every replacement beside its destination and roll back failed commits."""
+    with ExitStack() as cleanup:
+        staged = []
+        for target, content in changes:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            folder = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=target.parent)))
+            old = None
+            if target.is_symlink() or target.exists():
+                old = folder / "original"
+                shutil.copy2(target, old, follow_symlinks=False)
+            new = folder / "replacement"
+            if content is not None:
+                new.write_bytes(content)
+                if old is not None:
+                    shutil.copymode(old, new)
+            staged.append((target, new if content is not None else None, old))
+
+        with ExitStack() as rollback:
+            for target, new, old in staged:
+                if new is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    os.replace(new, target)
+                if old is None:
+                    rollback.callback(target.unlink, missing_ok=True)
+                else:
+                    rollback.callback(os.replace, old, target)
+            rollback.pop_all()
+
+
+def _history_change(event, detail):
+    path = _history_path()
+    previous = path.read_bytes() if path.exists() else b""
+    entry = json.dumps(_history_record(event, detail), ensure_ascii=False) + "\n"
+    return path, previous + entry.encode("utf-8")
+
+
+def _platform_files(platform):
+    if platform not in PLATFORM_FILES:
+        raise CoreError("invalid_input", f"unknown platform: {platform}", exit_code=1)
+    return PLATFORM_FILES[platform]
+
 
 def install(platform, dry_run=False, idempotency_key=None):
-    if platform not in PLATFORM_FILES:
-        raise CoreError("invalid_input", f"unknown platform: {platform}", exit_code=1)
-    prev=_idem_get(idempotency_key)
-    if prev: return {**prev, "idempotent_replay": True}
-    home=state_home(); actions=[]
-    for src,dst in PLATFORM_FILES[platform]:
-        sp=REPO_ROOT/src; tp=home/dst
-        if not sp.exists(): raise CoreError("config_missing", f"source missing: {src}",2)
-        actions.append({"source":src,"target":str(tp),"sha256":_sha(sp)})
-        if not dry_run:
-            tp.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(sp,tp)
-    result={"platform":platform,"dry_run":dry_run,"actions":actions,"installed":not dry_run}
-    if not dry_run:
-        record_history("install",{"platform":platform,"targets":[a["target"] for a in actions]})
-        _idem_put(idempotency_key,result)
+    actions = []
+    changes = []
+    for source, destination in _platform_files(platform):
+        path = REPO_ROOT / source
+        if not path.is_file():
+            raise CoreError("config_missing", f"source missing: {source}")
+        content = path.read_bytes()
+        target = state_home() / destination
+        actions.append({"source": source, "target": str(target), "sha256": hashlib.sha256(content).hexdigest()})
+        # Preserve a user's symlink when updating a linked config file.
+        changes.append((target.resolve(), content))
+
+    result = {"platform": platform, "dry_run": dry_run, "actions": actions, "installed": not dry_run}
+    if dry_run:
+        return result
+
+    with _state_lock():
+        if idempotency_key:
+            cache_path = _idem_path()
+            cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+            previous = cache.get(idempotency_key)
+            if previous is not None:
+                if previous != result:
+                    raise CoreError("idempotency_conflict", "key already used for a different install", 1)
+                if not all(path.is_file() and _sha(path) == action["sha256"]
+                           for (path, _), action in zip(changes, actions)):
+                    raise CoreError("install_changed", "installed files changed; use a new key to reinstall")
+                return {**previous, "idempotent_replay": True}
+            cache[idempotency_key] = result
+            changes.append((cache_path, json.dumps(cache, ensure_ascii=False).encode("utf-8")))
+        changes.append(_history_change("install", {"platform": platform, "targets": [a["target"] for a in actions]}))
+        _publish_files(changes)
     return result
 
+
 def uninstall(platform, dry_run=False):
-    if platform not in PLATFORM_FILES:
-        raise CoreError("invalid_input", f"unknown platform: {platform}", exit_code=1)
-    home=state_home(); removed=[]
-    for _,dst in PLATFORM_FILES[platform]:
-        tp=home/dst; removed.append({"target":str(tp),"exists":tp.exists()})
-        if not dry_run and tp.exists(): tp.unlink()
-    if not dry_run: record_history("uninstall",{"platform":platform})
-    return {"platform":platform,"dry_run":dry_run,"targets":removed}
+    paths = [state_home() / dst for _, dst in _platform_files(platform)]
+    with (nullcontext() if dry_run else _state_lock()):
+        removed = [{"target": str(path), "exists": path.exists() or path.is_symlink()} for path in paths]
+        if not dry_run:
+            changes = [(Path(entry["target"]), None) for entry in removed if entry["exists"]]
+            changes.append(_history_change("uninstall", {"platform": platform}))
+            _publish_files(changes)
+    return {"platform": platform, "dry_run": dry_run, "targets": removed}
+
 
 def verify():
     checks=[]
@@ -156,7 +229,7 @@ def doctor(platform=None):
             if not entry["installed"]:
                 issues.append({"code":"not_installed","target":entry["target"],"fix":f"run: hypercapslock install --platform {plat} --dry-run, then without --dry-run"})
     issues.append({"code":"human_only","target":"os-permission-grant","fix":"human must approve Karabiner driver/input-monitoring or Windows UAC/driver dialogs (see AGENT_GUIDE)"})
-    return {"platform":platform,"issues":issues,"ready":not any(i["code"]=="config_missing" for i in issues)}
+    return {"platform":platform,"issues":issues,"ready":not any(i["code"] in {"config_missing", "not_installed"} for i in issues)}
 
 def export():
     return {"files":file_inventory(),"bindings":list_bindings()}

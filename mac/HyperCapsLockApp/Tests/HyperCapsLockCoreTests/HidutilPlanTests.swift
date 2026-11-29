@@ -174,6 +174,29 @@ struct HidutilPlanTests {
         #expect(fixture.store.writes.isEmpty)
     }
 
+    @Test("A second instance cannot restore a live owner, but can recover an abandoned journal")
+    func respectsLiveOwnerAndRecoversAfterExit() throws {
+        let store = FakeMappingStore([selected: [original]])
+        let journal = FakeJournalStore()
+        let boot = UUID()
+        func instance() -> HidutilPlan {
+            HidutilPlan(store: store, journalStore: journal, bootSession: { boot })
+        }
+        var first: HidutilPlan? = instance()
+        try first?.apply(deviceID: selected, reservedUsage: f19)
+        let second = instance()
+        try second.restore()
+        #expect(throws: HidMappingError.mappingInUse) {
+            try second.apply(deviceID: selected, reservedUsage: f19)
+        }
+        try first?.validateActiveMapping()
+        #expect(store.writes == [selected])
+        first = nil
+        try second.restore()
+        #expect(store.entries[selected] == [original])
+        #expect(!second.hasPendingRestoration)
+    }
+
     private struct Fixture {
         let store: FakeMappingStore
         let journal: FakeJournalStore
@@ -222,6 +245,12 @@ struct HidutilPlanTests {
     }
 
     private final class FakeJournalStore: HidMappingJournalStore {
+        private let lockURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        deinit { try? FileManager.default.removeItem(at: lockURL) }
+        func acquireOwnership() throws -> FileHandle? {
+            try HidMappingOwnership.acquire(at: lockURL)
+        }
+
         var record: HidMappingJournal?
         var rejectConfirmation = false
         var onSave: (() -> Void)?
