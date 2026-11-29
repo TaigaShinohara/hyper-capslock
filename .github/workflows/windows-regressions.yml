@@ -96,7 +96,8 @@ jobs:
           $fixture = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'foreground fixtures')
           $program = Join-Path $fixture.FullName 'Cursor.exe'
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-          & $compiler /nologo /target:winexe "/out:$program" /reference:System.Windows.Forms.dll tests/windows/ShortcutWindow.cs
+          $source = (Get-Item -LiteralPath 'tests/windows/ShortcutWindow.cs').FullName
+          & $compiler /nologo /target:winexe "/out:$program" /reference:System.Windows.Forms.dll $source
           if ($LASTEXITCODE -ne 0) { throw "Could not compile the test window" }
           foreach ($name in 'Code.exe', 'WindowsTerminal.exe', 'chrome.exe') {
             Copy-Item -LiteralPath $program -Destination (Join-Path $fixture.FullName $name)
