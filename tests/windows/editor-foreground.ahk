@@ -13,10 +13,10 @@ ExitApp 0
 RunForegroundChecks(folder) {
     SetTitleMatchMode 1
     for entry in [
-        ["Cursor.exe", "^{l}", "^{j}"],
-        ["Code.exe", "#1", "^{j}"],
-        ["WindowsTerminal.exe", "#1", ""],
-        ["chrome.exe", "#1", ""]
+        ["Cursor.exe", "^{j}", "^{l}"],
+        ["Code.exe", "^{j}", "#1"],
+        ["WindowsTerminal.exe", "", "#1"],
+        ["chrome.exe", "", "#1"]
     ] {
         Run('"' folder '\' entry[1] '"', , , &pid)
         try {
@@ -26,10 +26,11 @@ RunForegroundChecks(folder) {
             window := "ahk_id " hwnd
             chat := 0
             panel := 0
-            for index, key in ["c", "t"] {
+            ; C can intentionally activate the first taskbar app. Exercise it last.
+            for index, key in ["t", "c"] {
                 WinActivate window
                 if !WinWaitActive(window, , 4)
-                    throw Error("Could not focus our window for " entry[1])
+                    throw Error("Could not focus our window for " entry[1] " before " key)
                 route := EditorShortcut(key, WinActive)
                 if (route != entry[index + 1])
                     throw Error("Wrong foreground route for " entry[1] " " key)
