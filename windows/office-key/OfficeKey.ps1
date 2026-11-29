@@ -49,10 +49,12 @@ function Set-OfficeKeyOverride {
     $key = $Root.OpenSubKey($path, $true)
     try {
         $hasDefault = $null -ne $key -and $key.GetValueNames() -contains ''
-        $kind = if ($hasDefault) { $key.GetValueKind('').ToString() }
-        $value = if ($hasDefault) {
-            # Preserve literal %variables%, byte arrays, and empty multi-strings.
-            ,$key.GetValue('', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        # Empty pipeline output serializes differently from an explicit null in Windows PowerShell 5.1.
+        $kind = $null
+        $value = $null
+        if ($hasDefault) {
+            $kind = $key.GetValueKind('').ToString()
+            $value = $key.GetValue('', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         }
 
         if ($Action -eq 'Disable') {
