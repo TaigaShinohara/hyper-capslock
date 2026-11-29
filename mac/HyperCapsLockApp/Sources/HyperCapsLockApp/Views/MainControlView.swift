@@ -34,6 +34,10 @@ struct MainControlView: View {
             }
         }
         .frame(width: 540, height: 600)
+        .onAppear { appState.refreshLoginItemStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            appState.refreshLoginItemStatus()
+        }
         .tint(AppTheme.teal)
     }
 
@@ -210,9 +214,15 @@ struct MainControlView: View {
                 }
                 .font(.subheadline)
 
-                Toggle("ログイン時にアプリを開く", isOn: $appState.config.launchAtLogin)
+                Toggle("ログイン時にアプリを開く", isOn: Binding(
+                    get: { appState.loginItemStatus == .enabled || appState.loginItemStatus == .requiresApproval },
+                    set: appState.applyLaunchAtLogin
+                ))
                     .font(.subheadline)
 
+                if appState.loginItemStatus == .requiresApproval {
+                    Button("承認待ち：ログイン項目の設定を開く", action: appState.openLoginItemSettings)
+                }
                 Toggle(isOn: $appState.config.passthroughUnassignedAsFourModifiers) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("未割り当てキーを他アプリへ渡す")

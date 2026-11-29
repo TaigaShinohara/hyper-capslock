@@ -14,9 +14,6 @@
 ;   https://www.autohotkey.com/docs/v2/lib/InputHook.htm
 ;   https://www.autohotkey.com/docs/v2/FAQ.htm
 
-InstallKeybdHook
-SetCapsLockState "AlwaysOff"
-
 ; 200 と 60 秒はこちらの選択。OS が決めた秒数ではない。
 ; 60 秒は、キーを離した通知が来ない配列で Hyper が戻らなくなるのを防ぐ上限。
 global TapMs := 200
@@ -24,6 +21,8 @@ global HoldCapMs := 60000
 global Phase2 := false
 global hyperDown := false
 global hyperUsed := false
+global blockedEnters := Map()
+global priorEnters := Map()
 
 kanataHit := ""
 ; v1.12.0 の Windows x64 zip で確認した名前。arm64 や、名前を変えた exe は検出できない。
@@ -38,7 +37,25 @@ if (kanataHit != "") {
     ExitApp
 }
 
+InstallKeybdHook
+SetCapsLockState "AlwaysOff"
+
 *sc03A::HyperCapsDown()
+
+#HotIf ShouldBlockEnter("Enter")
+*Enter::BlockEnter("Enter")
+#HotIf ShouldBlockEnter("NumpadEnter")
+*NumpadEnter::BlockEnter("NumpadEnter")
+
+#HotIf blockedEnters.Has("Enter")
+*Enter Up::blockedEnters.Delete("Enter")
+#HotIf blockedEnters.Has("NumpadEnter")
+*NumpadEnter Up::blockedEnters.Delete("NumpadEnter")
+
+#HotIf priorEnters.Has("Enter")
+~*Enter Up::priorEnters.Delete("Enter")
+#HotIf priorEnters.Has("NumpadEnter")
+~*NumpadEnter Up::priorEnters.Delete("NumpadEnter")
 
 #HotIf hyperDown
 *1:: {
@@ -104,10 +121,25 @@ NoteOtherKey(ih, vk, sc) {
     hyperUsed := true
 }
 
+ShouldBlockEnter(key) {
+    return blockedEnters.Has(key) || (hyperDown && !priorEnters.Has(key))
+}
+
+BlockEnter(key) {
+    global hyperUsed
+    hyperUsed := true
+    blockedEnters[key] := true
+}
+
 HyperCapsDown() {
     global hyperDown, hyperUsed, TapMs, HoldCapMs
+    priorEnters.Clear()
+    for key in ["Enter", "NumpadEnter"] {
+        if GetKeyState(key, "P") && !blockedEnters.Has(key)
+            priorEnters[key] := true
+    }
+    hyperUsed := priorEnters.Count > 0
     hyperDown := true
-    hyperUsed := false
     watch := InputHook("V L0 I1")
     watch.OnKeyDown := NoteOtherKey
     watch.NotifyNonText := true

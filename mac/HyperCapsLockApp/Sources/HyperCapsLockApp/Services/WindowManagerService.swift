@@ -6,14 +6,14 @@ import HyperCapsLockCore
 /// Accessibility API を用いて最前面ウィンドウを左半分・右半分へ配置するサービス。
 @MainActor
 final class WindowManagerService {
-    func snapFrontmostWindow(to side: WindowSnapSide) {
-        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return }
+    func snapFrontmostWindow(to side: WindowSnapSide) -> HyperFeedbackEvent {
+        guard let frontApp = NSWorkspace.shared.frontmostApplication else { return failure("対象ウィンドウを取得できませんでした。") }
         let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
 
-        guard let windowElement = focusedWindow(of: appElement) else { return }
+        guard let windowElement = focusedWindow(of: appElement) else { return failure("対象ウィンドウを取得できませんでした。") }
 
         let screens = NSScreen.screens
-        guard let primaryScreen = screens.first else { return }
+        guard let primaryScreen = screens.first else { return failure("画面を取得できませんでした。") }
         let primaryHeight = primaryScreen.frame.height
 
         let currentFrame = readAXFrame(of: windowElement)
@@ -35,7 +35,16 @@ final class WindowManagerService {
             primaryScreenHeight: primaryHeight,
             side: side
         )
-        applyAXFrame(targetAXFrame, to: windowElement)
+        guard applyAXFrame(targetAXFrame, to: windowElement) else {
+            return failure("ウィンドウの位置またはサイズを変更できませんでした。")
+        }
+        guard let frame = readAXFrame(of: windowElement),
+              abs(frame.minX - targetAXFrame.minX) <= 1, abs(frame.minY - targetAXFrame.minY) <= 1,
+              abs(frame.width - targetAXFrame.width) <= 1, abs(frame.height - targetAXFrame.height) <= 1 else {
+            return failure("指定した位置とサイズを確認できませんでした。")
+        }
+        let label = side == .leftHalf ? "左半分" : "右半分"
+        return HyperFeedbackEvent(summary: "ウィンドウを" + label + "に配置しました", detail: "位置・サイズを確認済み")
     }
 
     private func focusedWindow(of appElement: AXUIElement) -> AXUIElement? {
@@ -74,24 +83,25 @@ final class WindowManagerService {
 
         var origin = CGPoint.zero
         var size = CGSize.zero
-        AXValueGetValue(posValue as! AXValue, .cgPoint, &origin)
-        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+        guard AXValueGetValue(posValue as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) else { return nil }
         return CGRect(origin: origin, size: size)
     }
 
-    private func applyAXFrame(_ rect: CGRect, to windowElement: AXUIElement) {
+    private func failure(_ detail: String) -> HyperFeedbackEvent {
+        HyperFeedbackEvent(summary: "ウィンドウ配置を確認できません", detail: detail, isSuccess: false)
+    }
+
+    private func applyAXFrame(_ rect: CGRect, to windowElement: AXUIElement) -> Bool {
         var origin = rect.origin
         var size = rect.size
-
-        if let posVal = AXValueCreate(.cgPoint, &origin) {
-            AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
+        guard let position = AXValueCreate(.cgPoint, &origin),
+              let dimensions = AXValueCreate(.cgSize, &size) else { return false }
+        let positionKey = kAXPositionAttribute as CFString
+        guard AXUIElementSetAttributeValue(windowElement, positionKey, position) == .success,
+              AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, dimensions) == .success else {
+            return false
         }
-        if let sizeVal = AXValueCreate(.cgSize, &size) {
-            AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, sizeVal)
-        }
-        // 最小サイズ制約によるズレ補正のため位置を再適用
-        if let posVal = AXValueCreate(.cgPoint, &origin) {
-            AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
-        }
+        return AXUIElementSetAttributeValue(windowElement, positionKey, position) == .success
     }
 }

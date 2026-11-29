@@ -24,6 +24,62 @@ struct HyperEngineTests {
         )
     }
 
+    @Test("A normal press that overlaps Hyper keeps its repeats and release without generating Escape")
+    func ordinaryKeyOverlapsHyper() {
+        let engine = HyperEngine()
+        let config = makeDefaultConfig(navigation: true)
+        func input(_ key: Int, _ kind: KeyEventKind, repeating: Bool = false) -> HyperDecision {
+            engine.handle(HyperKeyInput(keyCode: key, kind: kind, isAutorepeat: repeating, timestampMs: 100), config: config)
+        }
+        #expect(!input(KeyCodeCatalog.a, .keyDown).shouldConsume)
+        _ = input(KeyCodeCatalog.f20, .keyDown)
+        #expect(!input(KeyCodeCatalog.a, .keyDown, repeating: true).shouldConsume)
+        #expect(!input(KeyCodeCatalog.a, .keyUp).shouldConsume)
+        #expect(input(KeyCodeCatalog.f20, .keyUp).actions.isEmpty)
+    }
+
+    @Test("Navigation repeats stop at Hyper release and the original H stays consumed until release")
+    func releaseHyperBeforeH() {
+        let engine = HyperEngine()
+        let config = makeDefaultConfig(navigation: true)
+        func input(_ key: Int, _ kind: KeyEventKind, repeating: Bool = false) -> HyperDecision {
+            engine.handle(HyperKeyInput(keyCode: key, kind: kind, isAutorepeat: repeating, timestampMs: 100), config: config)
+        }
+        _ = input(KeyCodeCatalog.f20, .keyDown)
+        let left = HyperAction.sendKey(keyCode: KeyCodeCatalog.leftArrow, kind: .keyDown, modifiers: [])
+        #expect(input(KeyCodeCatalog.h, .keyDown).actions == [left])
+        #expect(input(KeyCodeCatalog.h, .keyDown, repeating: true).actions == [left])
+        #expect(input(KeyCodeCatalog.f20, .keyUp).actions == [.sendKey(keyCode: KeyCodeCatalog.leftArrow, kind: .keyUp, modifiers: [])])
+        let repeated = input(KeyCodeCatalog.h, .keyDown, repeating: true)
+        #expect(repeated.shouldConsume && repeated.actions.isEmpty)
+        #expect(input(KeyCodeCatalog.h, .keyUp).shouldConsume)
+        #expect(!input(KeyCodeCatalog.h, .keyDown).shouldConsume)
+    }
+
+    @Test("Holding C through activation of Cursor only activates once")
+    func editorChangeDuringRepeat() {
+        let engine = HyperEngine()
+        let config = makeDefaultConfig()
+        _ = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 0), config: config)
+        let first = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.c, kind: .keyDown, timestampMs: 1,
+                                               frontmostBundleIdentifier: "com.apple.finder"), config: config)
+        #expect(first.actions == [.activateApp(config.slot1App)])
+        let repeated = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.c, kind: .keyDown, isAutorepeat: true,
+                                                  timestampMs: 500, frontmostBundleIdentifier: KeyCodeCatalog.cursorBundleID), config: config)
+        #expect(repeated.shouldConsume && repeated.actions.isEmpty)
+    }
+
+    @Test("Reset releases each synthesized key once and clears intercepted input")
+    func resetMidChord() {
+        let engine = HyperEngine()
+        let config = makeDefaultConfig(navigation: true)
+        for key in [KeyCodeCatalog.f20, KeyCodeCatalog.h] {
+            _ = engine.handle(HyperKeyInput(keyCode: key, kind: .keyDown, timestampMs: 0), config: config)
+        }
+        #expect(engine.reset() == [.sendKey(keyCode: KeyCodeCatalog.leftArrow, kind: .keyUp, modifiers: [])])
+        #expect(!engine.isHolding && engine.reset().isEmpty)
+    }
+
     @Test("CapsLock単押し（200ms以下）でEscが出る")
     func tapWithinThresholdProducesEscape() {
         let engine = HyperEngine()
@@ -245,6 +301,7 @@ struct HyperEngineTests {
             config: config
         )
         #expect(qDown.actions == [.snapWindow(.leftHalf)])
+        #expect(qDown.feedback == nil)
 
         let aDown = engine.handle(
             HyperKeyInput(keyCode: KeyCodeCatalog.a, kind: .keyDown, timestampMs: 1100),

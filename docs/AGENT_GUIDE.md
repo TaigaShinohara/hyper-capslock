@@ -4,7 +4,7 @@ AI エージェント向けの使い方メモ。このファイルが、この�
 
 ## アプリの目的（1行）
 
-CapsLock を単押し=Esc／長押し=Hyper に変え、AIチャット⇄エディタ⇄プレビューの往復を速くするキー配置一式。割り当ての正本は docs/keymap.md（本ガイドの bindings はその機械可読版で、Hyper+Enter/Space/V/R/S は『送らない・無い』として excluded に明記）。macOS ネイティブアプリ (mac/HyperCapsLockApp) 自体の操作は本CLIの対象外（アプリは人間が画面で使う）。
+CapsLock を単押し=Esc／長押し=Hyper に変え、AIチャット⇄エディタ⇄プレビューの往復を速くするキー配置一式。割り当ての正本は docs/keymap.md（本ガイドの bindings はその機械可読版で、Hyper+Enter/Space/V/R/S の扱いは excluded と割り当て表に記載）。macOS ネイティブアプリ (mac/HyperCapsLockApp) 自体の操作は本CLIの対象外（アプリは人間が画面で使う）。
 
 ## 到達レベル
 
@@ -28,6 +28,8 @@ CapsLock を単押し=Esc／長押し=Hyper に変え、AIチャット⇄エデ�
 | `export --json` | 読み取り | ファイル目録＋SHA-256 |
 | `install --platform mac\|windows [--dry-run] [--idempotency-key k]` | 書き込み | 設定ファイルを導入先へコピー |
 | `uninstall --platform … --yes` | 書き込み（破壊的） | 導入済みコピーを削除。`--yes` なしは実行しない |
+
+同じ冪等キーは、対象・設定内容・導入先が一致する要求に再利用できます。対象が異なる場合は `idempotency_conflict`、導入後にファイルが消えた場合や編集された場合は `install_changed` を返します。`--dry-run` は毎回その時点の導入計画を返します。
 
 導入先は環境変数 `HYPERCAPSLOCK_HOME` で差し替え可能（テスト用。未指定時はホームディレクトリ）。
 

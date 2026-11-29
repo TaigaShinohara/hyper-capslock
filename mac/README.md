@@ -2,6 +2,16 @@
 
 ## ネイティブアプリ
 
+macOS 14 以降と、Swift 6 以降を含む Xcode または Command Line Tools が必要です。ターミナルでリポジトリを取得し、アプリをビルドします。取得済みの場合はリポジトリのルートから3行目を実行してください。
+
+```bash
+git clone https://github.com/TaigaShinohara/hyper-capslock.git
+cd hyper-capslock
+./mac/HyperCapsLockApp/scripts/build_app.sh
+```
+
+生成先は `mac/HyperCapsLockApp/dist/HyperCapsLock.app` です。Finder でこのアプリを「アプリケーション」にコピーし、コピー先から開いてください。アクセシビリティの許可とログイン時起動は、このコピーを使って設定します。
+
 1. アプリを開き、使うキーを選ぶ。CapsLock を選んだら、対象キーボードと予約する F19 または F20 を確認する。JIS の「英数」だけを選ぶと、CapsLock の設定を維持できる。短押しは Esc になり、英数キー本来の入力切替は置き換わる。
 2. アクセシビリティを許可し、アプリに戻って「有効にして試す」。設定だけ見たいときは「有効にせず設定を開く」。
 3. ガイドを前面にして選んだキーを短く押す。アプリが Esc を受け取れたら表示が変わる。次の数字ショートカットの試用は任意。

@@ -1,0 +1,47 @@
+name: Windows regressions
+
+on:
+  pull_request:
+    paths:
+      - "cli/**"
+      - "windows/**"
+      - "tests/**"
+      - ".github/workflows/windows-regressions.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test CLI on Windows
+        run: python -m unittest discover -s tests -v
+      - name: Replay Windows key sequences
+        run: node --test tests/kanata-regression.mjs
+      - name: Check native Kanata and AutoHotkey configurations
+        shell: pwsh
+        run: |
+          function Get-CheckedArchive($name, $url, $sha) {
+            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+            $dir = Join-Path $env:RUNNER_TEMP $name
+            Invoke-WebRequest $url -OutFile $zip
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $sha) { throw "Unexpected $name archive" }
+            Expand-Archive $zip $dir
+            return $dir
+          }
+          $kanata = Get-CheckedArchive kanata 'https://github.com/jtroo/kanata/releases/download/v1.12.0/windows-binaries-x64.zip' '13947ed78cfa3284bfef854e3c542c74ab366236b72fd9f7e039f8638deead9d'
+          $exe = Get-ChildItem $kanata -Recurse -Filter kanata_windows_tty_winIOv2_x64.exe -File | Select-Object -First 1
+          & $exe.FullName --cfg windows/kanata/hyper-capslock.kbd --check
+          if ($LASTEXITCODE -ne 0) { throw "Kanata config check failed" }
+
+          $ahk = Get-CheckedArchive ahk 'https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.33/AutoHotkey_2.0.33.zip' '6764462eef507850500c372453841512da503d9bfdabe0130f8fb6ddc8af6b49'
+          $exe = Get-ChildItem $ahk -Recurse -Filter AutoHotkey64.exe -File | Select-Object -First 1
+          & $exe.FullName /ErrorStdOut /Validate windows/autohotkey/HyperCapsLock.ahk | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "AutoHotkey validation failed" }
+          & $exe.FullName /ErrorStdOut tests/enter-regression.ahk | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "AutoHotkey Enter regression failed" }

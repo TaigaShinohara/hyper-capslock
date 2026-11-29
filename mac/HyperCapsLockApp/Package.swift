@@ -24,6 +24,7 @@ let package = Package(
             name: "HyperCapsLockApp",
             dependencies: ["HyperCapsLockCore"]
         ),
+        .testTarget(name: "HyperCapsLockAppTests", dependencies: ["HyperCapsLockApp", "HyperCapsLockCore"]),
         .testTarget(
             name: "HyperCapsLockCoreTests",
             dependencies: ["HyperCapsLockCore"]
