@@ -53,4 +53,9 @@ def main(argv=None):
     except Exception as e:
         emit(args, wrap(False, error={"code":"internal","message":str(e),"retryable":False}), ""); return 2
 
-if __name__=="__main__": sys.exit(main())
+if __name__ == "__main__":
+    # Pipes and redirected files carry UTF-8, independent of the Windows ANSI code page.
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
+    sys.exit(main())

@@ -6,7 +6,7 @@ CLI = [sys.executable, str(ROOT/"cli"/"hypercapslock.py")]
 
 def run(args, home):
     env = dict(os.environ, HYPERCAPSLOCK_HOME=str(home))
-    r = subprocess.run(CLI+args, capture_output=True, text=True, env=env)
+    r = subprocess.run(CLI+args, capture_output=True, encoding="utf-8", env=env)
     return r
 
 class TestCLI(unittest.TestCase):
@@ -102,6 +102,15 @@ class TestCLI(unittest.TestCase):
         r=run(["verify","--json"], self.home); self.assertTrue(json.loads(r.stdout)["data"]["ok"])
         r=run(["doctor","--json"], self.home); self.assertEqual(r.returncode,0)
         r=run(["history","--json"], self.home); self.assertTrue(json.loads(r.stdout)["ok"])
+    def test_redirected_output_is_utf8_with_legacy_code_page(self):
+        with patch.dict(os.environ, PYTHONIOENCODING="cp1252"):
+            help_text = run(["--help"], self.home)
+            listed = run(["list", "--phase", "starter", "--json"], self.home)
+        self.assertEqual(help_text.returncode, 0)
+        self.assertIn("開発", help_text.stdout)
+        self.assertEqual(listed.returncode, 0)
+        self.assertIn("チャット", json.loads(listed.stdout)["data"]["bindings"][0]["label"])
+
     def test_help(self):
         r=run(["--help"], self.home); self.assertEqual(r.returncode,0); self.assertIn("hypercapslock", r.stdout)
 
