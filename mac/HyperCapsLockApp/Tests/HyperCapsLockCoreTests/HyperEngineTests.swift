@@ -59,11 +59,12 @@ struct HyperEngineTests {
     @Test("Holding C through activation of Cursor only activates once")
     func editorChangeDuringRepeat() {
         let engine = HyperEngine()
-        let config = makeDefaultConfig()
+        var config = makeDefaultConfig()
+        config.slot1App = AppTarget(name: "Safari", bundleIdentifier: "com.apple.Safari", path: "/Applications/Safari.app")
         _ = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 0), config: config)
         let first = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.c, kind: .keyDown, timestampMs: 1,
-                                               frontmostBundleIdentifier: "com.apple.finder"), config: config)
-        #expect(first.actions == [.activateApp(config.slot1App)])
+                                               frontmostBundleIdentifier: config.slot1App.bundleIdentifier), config: config)
+        #expect(first.actions == [.activateApp(.cursor)])
         let repeated = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.c, kind: .keyDown, isAutorepeat: true,
                                                   timestampMs: 500, frontmostBundleIdentifier: KeyCodeCatalog.cursorBundleID), config: config)
         #expect(repeated.shouldConsume && repeated.actions.isEmpty)
@@ -124,6 +125,20 @@ struct HyperEngineTests {
         #expect(up.isHoldingHyper == false)
         #expect(up.actions.isEmpty)
         #expect(up.feedback == nil)
+    }
+
+    @Test("試用中は長押しを区別し、時間を延ばすと同じ長さでEscを確認できる")
+    func guideReportsSlowPressAndAcceptsAdjustedThreshold() {
+        let engine = HyperEngine()
+        var config = HyperConfig(isEnabled: true, onboardingStep: .testEsc)
+        let down = HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 1000)
+        let up = HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyUp, timestampMs: 1500)
+        _ = engine.handle(down, config: config)
+        let slow = engine.handle(up, config: config)
+        #expect(slow.actions.isEmpty && slow.feedback?.heldTooLongMs == 500)
+        config.tapThresholdMs = 500
+        _ = engine.handle(down, config: config)
+        #expect(engine.handle(up, config: config).feedback?.isEscTap == true)
     }
 
     @Test("Escの閾値ちょうど200msでは単押しを認識する")
@@ -249,7 +264,7 @@ struct HyperEngineTests {
         )
         #expect(cInCursor.actions == [.sendKey(keyCode: KeyCodeCatalog.l, kind: .keyDown, modifiers: .command)])
 
-        // Chrome前面でのHyper+C -> slot1App前面化のみ
+        // Chrome前面でのHyper+C -> Cursor前面化のみ
         let cInChrome = engine.handle(
             HyperKeyInput(
                 keyCode: KeyCodeCatalog.c,
@@ -259,7 +274,7 @@ struct HyperEngineTests {
             ),
             config: config
         )
-        #expect(cInChrome.actions == [.activateApp(config.slot1App)])
+        #expect(cInChrome.actions == [.activateApp(.cursor)])
 
         // VS Code前面でのHyper+T -> Command+J
         let tInVSCode = engine.handle(

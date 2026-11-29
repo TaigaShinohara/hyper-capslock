@@ -1,13 +1,42 @@
 import AppKit
+import Accessibility
 import Foundation
 import HyperCapsLockCore
 import Observation
 import ServiceManagement
+import UniformTypeIdentifiers
 
 struct RuntimeIssue: Identifiable, Equatable {
     let id: String
     let title: String
     let detail: String
+}
+
+/// A trial starts in the guide, visits the selected app, and ends back in the guide.
+struct StarterTrialJourney {
+    enum Phase { case ready, openingTarget, awaitingReturn, completed }
+    private(set) var phase: Phase = .ready
+    private var targetID = ""
+
+    mutating func begin(from frontmostID: String?, to targetID: String, guideID: String) -> Bool {
+        guard !targetID.isEmpty, targetID != guideID, frontmostID == guideID else { return false }
+        self.targetID = targetID
+        phase = .openingTarget
+        return true
+    }
+
+    mutating func observe(_ frontmostID: String?, guideID: String) {
+        if phase == .openingTarget && frontmostID == targetID {
+            phase = .awaitingReturn
+        } else if phase == .awaitingReturn && frontmostID == guideID {
+            phase = .completed
+        }
+    }
+}
+
+enum SystemPauseReason: String {
+    case sleep = "スリープのため一時停止"
+    case sessionInactive = "セッションが非アクティブになったため一時停止"
 }
 
 enum HyperRuntimeStatus: Equatable {
@@ -22,7 +51,7 @@ enum HyperRuntimeStatus: Equatable {
         switch self {
         case .stopped: "停止中"
         case .waitingForPermission: "アクセシビリティの許可が必要"
-        case .waitingForInput: "キー変換を試せます"
+        case .waitingForInput: "変換有効・Esc 確認待ち"
         case .running: "稼働中"
         case .blocked: "キー変換を停止しました"
         case .restorationFailed: "キー割り当てを復元できませんでした"
@@ -64,20 +93,47 @@ final class AppState {
 
     private(set) var loginItemStatus = SMAppService.Status.notRegistered
     private(set) var isAccessibilityTrusted = false
+    private(set) var voiceOverEnabled = false
+    var voiceOverUsesOtherModifier = false
+    static let voiceOverWarning = "Caps Lock を変換すると、VoiceOver の修飾キーとして使えなくなります。Caps Lock を読み上げ操作に使う方は JIS 英数を選ぶか、変換を停止したままにしてください。"
     private(set) var runtimeStatus: HyperRuntimeStatus = .stopped
+    private(set) var systemPauseReason: SystemPauseReason?
+    var runtimeTitle: String {
+        if runtimeStatus == .stopped, let systemPauseReason { return systemPauseReason.rawValue }
+        return runtimeStatus.title
+    }
     private(set) var isHoldingHyper = false
     private(set) var isTriggerVerified = false
-    private(set) var isStarterTestVerified = false
+    private(set) var starterJourney = StarterTrialJourney()
+    var isStarterTestVerified: Bool { starterJourney.phase == .completed }
     private(set) var isStarterTrialEnabled = false
+    var starterTrialTarget: AppTarget = .unassigned
     private var verifiedSelectionThisSession = false
     var canResumeFromMenu: Bool { verifiedSelectionThisSession && config.onboardingStep == .completed }
     private(set) var selectedKeyboardID: UInt64?
     private(set) var capsLockKeyboards: [CapsLockKeyboard] = []
     private(set) var capsLockConflicts: [CapsLockSystemConflict] = []
     private(set) var capsLockSetupIssue: String?
+    private(set) var setupRecheckMessage: String?
     private(set) var installedApps: [AppTarget] = []
     private(set) var recentFeedbacks: [HyperFeedbackEvent] = []
     private(set) var runtimeIssues: [RuntimeIssue] = []
+
+    var startObstacle: String? {
+        if case let .restorationFailed(message) = runtimeStatus { return message }
+        guard config.triggerMode.usesCapsLock else { return nil }
+        if voiceOverEnabled && !voiceOverUsesOtherModifier { return Self.voiceOverWarning }
+        if let conflict = capsLockConflicts.first {
+            return "\(conflict.deviceName) の既存の \(conflict.mappedDestinationName) を維持中です。別のキーボードか JIS 英数を選ぶか、停止したまま使えます。"
+        }
+        if let capsLockSetupIssue { return capsLockSetupIssue }
+        if selectedKeyboardID == nil { return "CapsLock を使うキーボードを選んでください。" }
+        return nil
+    }
+
+    var starterTargetAvailable: Bool {
+        installedApps.contains { $0.bundleIdentifier == starterTrialTarget.bundleIdentifier }
+    }
 
     private let hidutilService = HidutilService()
     private let eventTapService = EventTapService()
@@ -92,14 +148,17 @@ final class AppState {
     private var starterActivation: (target: AppTarget, attempt: UUID)?
     private var starterTimeout: Task<Void, Never>?
 
-    init() {
+    private let readVoiceOverStatus: () -> Bool
+
+    init(readVoiceOverStatus: @escaping () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }) {
+        self.readVoiceOverStatus = readVoiceOverStatus
         config = Self.loadConfig() ?? HyperConfig()
     }
 
     func bootstrap() {
         guard !started else { return }
         started = true
-        installedApps = appDiscovery.discoverInstalledApps()
+        refreshInstalledApps()
         if Self.loadConfig() == nil {
             let defaults = appDiscovery.recommendedDefaults(from: installedApps)
             config.slot1App = defaults.slot1
@@ -140,19 +199,25 @@ final class AppState {
     }
 
     func refreshSetup() {
+        setupRecheckMessage = nil
         checkRuntime()
         refreshLegacyWarning()
+        let wasBlockedOnSetup = startObstacle != nil && !runtimeStatus.isOperational
+        defer {
+            if wasBlockedOnSetup, case .blocked = runtimeStatus {
+                runtimeStatus = startObstacle.map(HyperRuntimeStatus.blocked) ?? .stopped
+            }
+        }
         guard config.triggerMode.usesCapsLock else {
             capsLockConflicts = []
             capsLockSetupIssue = nil
             return
         }
-        guard !runtimeStatus.isOperational else { return }
-
         capsLockConflicts = []
         capsLockSetupIssue = nil
         do {
             capsLockKeyboards = try hidutilService.keyboards()
+            guard !runtimeStatus.isOperational else { return }
             if selectedKeyboardID == nil, capsLockKeyboards.count == 1 {
                 selectedKeyboardID = capsLockKeyboards.first?.id
             }
@@ -171,6 +236,18 @@ final class AppState {
         } catch {
             capsLockSetupIssue = error.localizedDescription
         }
+    }
+
+    func recheckSetup() {
+        refreshSetup()
+        let message: String
+        if let obstacle = startObstacle {
+            message = "再確認しました。\(obstacle)"
+        } else {
+            message = runtimeStatus.isOperational ? "キーボードの一覧を更新しました。" : "再確認しました。選んだキーに割り当ての競合は見つかりませんでした。"
+        }
+        setupRecheckMessage = message
+        if voiceOverEnabled { AccessibilityNotification.Announcement(message).post() }
     }
 
     func setTriggerMode(_ mode: HyperTriggerMode) {
@@ -195,6 +272,7 @@ final class AppState {
         stop()
         if case .restorationFailed = runtimeStatus { return false }
         verifiedSelectionThisSession = false
+        voiceOverUsesOtherModifier = false
         return true
     }
 
@@ -216,19 +294,9 @@ final class AppState {
             runtimeStatus = .waitingForPermission
             return
         }
-        if config.triggerMode.usesCapsLock {
-            if let issue = capsLockSetupIssue {
-                runtimeStatus = .blocked(issue)
-                return
-            }
-            guard capsLockConflicts.isEmpty else {
-                runtimeStatus = .blocked("選んだキーボードでは CapsLock の既存の割り当てを維持しています。別の方法を選んでください。")
-                return
-            }
-            guard selectedKeyboardID != nil else {
-                runtimeStatus = .blocked("CapsLock を使うキーボードを選んでください。")
-                return
-            }
+        if let obstacle = startObstacle {
+            runtimeStatus = .blocked(obstacle)
+            return
         }
         guard eventTapService.start() else {
             runtimeStatus = .blocked("キー監視を開始できませんでした。システム設定のアクセシビリティと入力監視を確認してから、もう一度有効にしてください。")
@@ -251,6 +319,7 @@ final class AppState {
     }
 
     func stop() {
+        systemPauseReason = nil
         if config.isEnabled { config.isEnabled = false }
         eventTapService.stop()
         companionSoundService.stopPlayback()
@@ -281,11 +350,17 @@ final class AppState {
 
     func advanceOnboarding(to step: OnboardingStep) {
         if step == .starter && !isTriggerVerified { return }
+        if step == .starter {
+            refreshInstalledApps()
+            starterTrialTarget = installedApps.first { $0.bundleIdentifier == config.slot1App.bundleIdentifier }
+                ?? appDiscovery.recommendedDefaults(from: installedApps).slot1
+        }
         config.onboardingStep = step
     }
 
     func enableStarterTrial() {
-        guard runtimeStatus.isOperational, isTriggerVerified else { return }
+        refreshInstalledApps()
+        guard runtimeStatus.isOperational, isTriggerVerified, starterTargetAvailable else { return }
         isStarterTrialEnabled = true
         syncEventTapConfig()
     }
@@ -298,6 +373,7 @@ final class AppState {
 
     func finishOnboarding(keepEnabled: Bool, keepStarter: Bool = true) {
         if keepEnabled && keepStarter && isStarterTrialEnabled && isStarterTestVerified {
+            config.slot1App = starterTrialTarget
             config.starterEnabled = true
         }
         resetStarterTrial()
@@ -313,12 +389,36 @@ final class AppState {
         if case .restorationFailed = runtimeStatus {
             stop()
         }
-        refreshSetup()
+        recheckSetup()
         refreshInstalledApps()
+        if case .blocked = runtimeStatus {
+            if let startObstacle {
+                runtimeStatus = .blocked(startObstacle)
+            } else {
+                runtimeStatus = isAccessibilityTrusted ? .stopped : .waitingForPermission
+            }
+        }
     }
 
     func refreshInstalledApps() {
-        installedApps = appDiscovery.discoverInstalledApps()
+        installedApps = appDiscovery.discoverInstalledApps(including: [config.slot1App, config.slot2App, config.slot3App, starterTrialTarget])
+    }
+
+    func chooseApplication() -> AppTarget? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.prompt = "このアプリを選ぶ"
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard let app = appDiscovery.target(at: url, allowUIElement: true) else {
+            setIssue(id: "app-picker", title: "このアプリには切り替えられません", detail: "Hyper CapsLock 以外で、前面に開けるアプリを選んでください。")
+            return nil
+        }
+        clearIssue("app-picker")
+        installedApps.removeAll { $0.bundleIdentifier == app.bundleIdentifier }
+        installedApps.append(app)
+        installedApps.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return app
     }
 
     func appIcon(for target: AppTarget) -> NSImage {
@@ -357,11 +457,18 @@ final class AppState {
     // MARK: - Runtime checks
 
     private func checkRuntime() {
+        voiceOverEnabled = readVoiceOverStatus()
+        if !voiceOverEnabled { voiceOverUsesOtherModifier = false }
         isAccessibilityTrusted = EventTapService.isAccessibilityTrusted()
         if case .waitingForPermission = runtimeStatus, isAccessibilityTrusted {
             runtimeStatus = .stopped
         }
         guard runtimeStatus.isOperational else { return }
+        if voiceOverEnabled && config.triggerMode.usesCapsLock && !voiceOverUsesOtherModifier {
+            blockRuntime(Self.voiceOverWarning)
+            AccessibilityNotification.Announcement(Self.voiceOverWarning).post()
+            return
+        }
         guard isAccessibilityTrusted, eventTapService.isListening else {
             blockRuntime("キー監視が終了しました。権限を確認してから、有効にし直してください。")
             return
@@ -433,19 +540,29 @@ final class AppState {
         eventTapService.onSnapWindow = { [weak self] side in
             Task { @MainActor [weak self] in
                 guard let self, self.runtimeStatus.isOperational else { return }
-                self.recordFeedback(self.windowManager.snapFrontmostWindow(to: side))
+                let feedback = self.windowManager.snapFrontmostWindow(to: side)
+                self.recordFeedback(feedback)
+                if feedback.isSuccess {
+                    self.clearIssue("window-placement")
+                } else {
+                    self.setIssue(id: "window-placement", title: feedback.summary, detail: feedback.detail)
+                }
             }
         }
     }
 
     private func recordFeedback(_ feedback: HyperFeedbackEvent) {
         recentFeedbacks = Array(([feedback] + recentFeedbacks).prefix(6))
+        if voiceOverEnabled, feedback.heldTooLongMs != nil {
+            AccessibilityNotification.Announcement("\(feedback.summary)。\(feedback.detail)").post()
+        }
     }
 
     private func syncEventTapConfig() {
         var effectiveConfig = config
         if config.onboardingStep != .completed {
             effectiveConfig.starterEnabled = config.onboardingStep == .starter && isStarterTrialEnabled
+            effectiveConfig.slot1App = starterTrialTarget
             effectiveConfig.chatShortcutEnabled = false
             effectiveConfig.panelShortcutEnabled = false
             effectiveConfig.windowSplitEnabled = false
@@ -468,6 +585,7 @@ final class AppState {
                 self.isTriggerVerified = true
                 self.verifiedSelectionThisSession = true
                 self.runtimeStatus = .running
+                if self.voiceOverEnabled { AccessibilityNotification.Announcement("Esc の反応を確認しました").post() }
                 return true
             }
             return verified ? nil : event
@@ -476,10 +594,25 @@ final class AppState {
 
     private func activateApp(_ target: AppTarget, fromSlotOne: Bool) async {
         guard runtimeStatus.isOperational else { return }
-        let isTest = fromSlotOne && config.onboardingStep == .starter && target == config.slot1App
+        let isTest = fromSlotOne && config.onboardingStep == .starter && target == starterTrialTarget
         let attempt = UUID()
         if isTest {
+            guard isStarterTrialEnabled else { return }
+            let frontmostID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            if starterJourney.phase == .awaitingReturn && frontmostID == target.bundleIdentifier {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                do {
+                    _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
+                    observeFrontmostApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+                } catch {
+                    setIssue(id: "app-activation", title: "ガイドを前面にできませんでした", detail: "Command＋Tab で Hyper CapsLock に戻ってください。")
+                }
+                return
+            }
+            guard frontmostID == AppDiscoveryService.guideBundleID else { return }
             clearStarterTrial()
+            guard starterJourney.begin(from: frontmostID, to: target.bundleIdentifier, guideID: AppDiscoveryService.guideBundleID) else { return }
             starterActivation = (target, attempt)
             starterTimeout = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(10))
@@ -496,7 +629,7 @@ final class AppState {
             }
         } else if runtimeStatus.isOperational && (!isTest || starterActivation?.attempt == attempt) {
             if isTest { clearStarterTrial() }
-            setIssue(id: "app-activation", title: "アプリを開けませんでした", detail: "「\(target.name)」を開けませんでした。設定で別のアプリを選べます。")
+            setIssue(id: "app-activation", title: "アプリを開けませんでした", detail: "「\(target.name)」のインストール先を確認してください。数字キーの対象は設定で選び直せます。")
         }
     }
 
@@ -504,15 +637,22 @@ final class AppState {
         starterTimeout?.cancel()
         starterTimeout = nil
         starterActivation = nil
-        isStarterTestVerified = false
+        starterJourney = StarterTrialJourney()
         clearIssue("app-activation")
     }
 
     private func observeFrontmostApp(_ bundleID: String?) {
         eventTapService.updateFrontmostBundleIdentifier(bundleID)
-        guard let starterActivation, bundleID == starterActivation.target.bundleIdentifier else { return }
-        clearStarterTrial()
-        isStarterTestVerified = true
+        guard starterActivation != nil else { return }
+        starterJourney.observe(bundleID, guideID: AppDiscoveryService.guideBundleID)
+        if starterJourney.phase == .awaitingReturn {
+            starterTimeout?.cancel()
+            starterTimeout = nil
+        } else if starterJourney.phase == .completed {
+            starterActivation = nil
+            clearIssue("app-activation")
+            if voiceOverEnabled { AccessibilityNotification.Announcement("アプリとの往復を確認しました").post() }
+        }
     }
 
     private func observeSystemLifecycle() {
@@ -527,8 +667,13 @@ final class AppState {
         for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
             workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    if let self, self.runtimeStatus.isOperational {
+                    guard let self else { return }
+                    let reason: SystemPauseReason = name == NSWorkspace.willSleepNotification ? .sleep : .sessionInactive
+                    if self.runtimeStatus.isOperational {
                         self.stop()
+                        if self.runtimeStatus == .stopped { self.systemPauseReason = reason }
+                    } else if self.systemPauseReason == .sessionInactive && reason == .sleep {
+                        self.systemPauseReason = .sleep
                     }
                 }
             })

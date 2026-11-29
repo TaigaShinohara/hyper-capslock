@@ -18,7 +18,7 @@ Mac と Windows の実機では、まだ押して確認していない。
 | 操作 | 初期設定 | 有効にしたとき |
 | --- | --- | --- |
 | `Hyper+1 / 2 / 3` | オフ | 各スロットで選んだアプリを前面にする |
-| `Hyper+C` | オフ | Cursor 前面で ⌘L、それ以外ではスロット1を前面にする |
+| `Hyper+C` | オフ | Cursor 前面で ⌘L、それ以外では Cursor を前面にする。数字キーの設定は独立 |
 | `Hyper+T` | オフ | Cursor または VS Code 前面で ⌘J |
 | `Hyper+Q / W` | オフ | 前面のウィンドウを左右に配置する |
 | `Hyper+H / J / K / L / A / E / B / F` | オフ | 矢印、行頭・行末、単語移動 |
@@ -26,19 +26,19 @@ Mac と Windows の実機では、まだ押して確認していない。
 
 ## Karabiner と Windows の割り当て
 
-| 操作 | 役割 | macOS（Karabiner） | Windows（Kanata・推奨） | Windows（AutoHotkey） |
+| 操作 | 役割 | macOS（Karabiner） | Windows（Kanata） | Windows（AutoHotkey・推奨） |
 | --- | --- | --- | --- | --- |
 | `CapsLock` をすぐ離す | 入力欄から出る。生成は止まらない | `Esc` | `Esc` | `Esc` |
 | `CapsLock` を押したまま | 次のキーの意味を変える | `Command+Control+Option+Shift` を押したままにする | 別の意味の一覧に切り替える。4つの修飾は送らない | 押している印だけを付ける。4つの修飾は送らない |
-| `Hyper+C` | チャットを呼ぶ | Cursor が前面なら `Command+L`。違うアプリなら Cursor を前面にするだけで、`Command+L` は送らない | 常に `Ctrl+L`。前面のアプリに届く | Cursor が前面なら `Ctrl+L`。違うときはタスクバーの1番（`Win+1`） |
+| `Hyper+C` | チャットを呼ぶ | Cursor が前面なら `Command+L`。違うアプリなら Cursor を前面にするだけで、`Command+L` は送らない | 遮断 | Cursor が前面なら `Ctrl+L`。違うときはタスクバーの1番（`Win+1`） |
 | `Hyper+1` | エディタを前面に | `/usr/bin/open -a Cursor` | `Win+1` | `Win+1` |
 | `Hyper+2` | プレビューを前面に | `/usr/bin/open -a "Google Chrome"`（例。名前は変える） | `Win+2` | `Win+2` |
 | `Hyper+3` | ターミナルアプリを前面に | `/usr/bin/open -a Terminal`（例。名前は変える） | `Win+3` | `Win+3` |
-| `Hyper+T` | エディタ下のパネルを開閉 | Cursor か VS Code が前面のときだけ `Command+J`。それ以外は何もしない | 常に `Ctrl+J`。前面のアプリに届く | Cursor か VS Code が前面のときだけ `Ctrl+J` |
+| `Hyper+T` | エディタ下のパネルを開閉 | Cursor か VS Code が前面のときだけ `Command+J`。それ以外は何もしない | 遮断 | Cursor か VS Code が前面のときだけ `Ctrl+J` |
 | `Hyper+Q` | ウィンドウを左半分 | 最初は割り当てない。押さない | `Win+←` | `Win+←` |
 | `Hyper+W` | ウィンドウを右半分 | 最初は割り当てない。押さない | `Win+→` | `Win+→` |
 
-Windows の `Hyper+1` / `Hyper+2` / `Hyper+3` は、タスクバーの左からその位置にピンしたアプリ。Cursor を1番、プレビュー用のブラウザを2番、ターミナルを3番にピンする。
+Windows の `Hyper+1` / `Hyper+2` / `Hyper+3` は、タスクバーの左からその位置にピンしたアプリ。Cursor を1番、プレビュー用のブラウザを2番、ターミナルを3番にピンすると、表どおりに移動する。
 
 > [!WARNING]
 > Karabiner では、割り当てるまで Q、W、H を押さない。`Command+Q` は終了、`Command+W` は閉じる、`Command+H` は隠す、という動作をアプリが持つことがある。ほかの修飾が付いていてもそうなるかは未確認。
@@ -61,11 +61,11 @@ Windows の `Hyper+1` / `Hyper+2` / `Hyper+3` は、タスクバーの左から�
 
 ## OS で違うところ
 
-Karabiner のコアルールの長押しは、`Command+Control+Option+Shift` を本当に押したままにする。割り当てていないキーは、その4つと一緒にアプリへ届く。
+Karabiner のコアルールの長押しは、`Command+Control+Option+Shift` を本当に押したままにする。割り当てていないキーは、その4つと一緒にアプリへ届く。付属のショートカットは CapsLock／英数トリガーが押されている間だけ動作し、物理4修飾だけの操作は各アプリに届く。
 
 Windows の長押しは修飾キーを押さない。Hyper 中の Enter とテンキー Enter は遮断する。専用の割り当ても遮断設定もないキーは、通常の入力として届く。Office キーにはならない。
 
-Kanata は前面のアプリを見分けられない。`Ctrl+L` と `Ctrl+J` は、今開いているアプリに届く。チャットとパネルは、先に `Hyper+1` で Cursor を前面にしてから押す。右 Alt だけは、長押しの判定の対象外。
+Kanata は前面のアプリを見分けないため、C と T の組み合わせは遮断する。チャットとパネルの開閉には AutoHotkey 版を選ぶ。右 Alt だけは、長押しの判定の対象外。
 
 AutoHotkey は Cursor が前面かどうかを見てから送る。Kanata と AutoHotkey は同時に動かさない。
 

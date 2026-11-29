@@ -70,19 +70,22 @@ public struct HyperFeedbackEvent: Sendable, Equatable, Identifiable {
     public let detail: String
     public let isSuccess: Bool
     public let isEscTap: Bool
+    public let heldTooLongMs: Int64?
 
     public init(
         id: UUID = UUID(),
         summary: String,
         detail: String,
         isSuccess: Bool = true,
-        isEscTap: Bool = false
+        isEscTap: Bool = false,
+        heldTooLongMs: Int64? = nil
     ) {
         self.id = id
         self.summary = summary
         self.detail = detail
         self.isSuccess = isSuccess
         self.isEscTap = isEscTap
+        self.heldTooLongMs = heldTooLongMs
     }
 }
 
@@ -204,7 +207,8 @@ public final class HyperEngine: @unchecked Sendable {
             }
 
             let elapsed = input.timestampMs - triggerDownTimestampMs
-            let shouldSendEsc = !hasPressedOtherKey && elapsed <= Int64(config.tapThresholdMs)
+            let wasSoloPress = !hasPressedOtherKey
+            let shouldSendEsc = wasSoloPress && elapsed <= Int64(config.tapThresholdMs)
 
             var actions = flushPressedMappedKeys()
             activeTriggerKeyCode = nil
@@ -220,6 +224,13 @@ public final class HyperEngine: @unchecked Sendable {
                     detail: "Esc を送信（\(max(0, elapsed))ms）",
                     isSuccess: true,
                     isEscTap: true
+                )
+            } else if wasSoloPress && config.onboardingStep == .testEsc {
+                feedback = HyperFeedbackEvent(
+                    summary: "キーを受信しました（長押し）",
+                    detail: "押した時間は \(elapsed) ミリ秒です。短めに離すか、下の時間を長くしてください。",
+                    isSuccess: false,
+                    heldTooLongMs: elapsed
                 )
             }
 
@@ -322,10 +333,10 @@ public final class HyperEngine: @unchecked Sendable {
                 activeInterceptedKeys[input.keyCode] = .consumedOnly
                 return HyperDecision(
                     shouldConsume: true,
-                    actions: [.activateApp(config.slot1App)],
+                    actions: [.activateApp(.cursor)],
                     isHoldingHyper: true,
                     feedback: HyperFeedbackEvent(
-                        summary: "Hyper+C → \(config.slot1App.name) に切り替えを要求",
+                        summary: "Hyper+C → Cursor に切り替えを要求",
                         detail: "Cursor が前面にない場合の動作",
                         isSuccess: true
                     )

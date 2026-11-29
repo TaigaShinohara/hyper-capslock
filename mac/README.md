@@ -13,16 +13,17 @@ cd hyper-capslock
 生成先は `mac/HyperCapsLockApp/dist/HyperCapsLock.app` です。Finder でこのアプリを「アプリケーション」にコピーし、コピー先から開いてください。アクセシビリティの許可とログイン時起動は、このコピーを使って設定します。
 
 1. アプリを開き、使うキーを選ぶ。CapsLock を選んだら、対象キーボードと予約する F19 または F20 を確認する。JIS の「英数」だけを選ぶと、CapsLock の設定を維持できる。短押しは Esc になり、英数キー本来の入力切替は置き換わる。
-2. アクセシビリティを許可し、アプリに戻って「有効にして試す」。設定だけ見たいときは「有効にせず設定を開く」。
-3. ガイドを前面にして選んだキーを短く押す。アプリが Esc を受け取れたら表示が変わる。次の数字ショートカットの試用は任意。
-4. 停止や終了はメニューバーから行う。ロックやスリープでも停止する。再起動後は設定を確認して有効にする。
+2. VoiceOver を Caps Lock で操作している場合は、JIS 英数か「有効にせず設定を開く」を選ぶ。「相棒の声」は初回はオフ。試聴してオンにすると、試用中からトリガーを押すたびに鳴る。
+3. アクセシビリティを許可し、アプリに戻って「有効にして試す」。ガイドを前面にして選んだキーを短く押す。「長押し」と表示されたら、その場で単押しと判定する時間を延ばして試せる。
+4. 「Esc のみで使う」で完了できる。数字キーを試す場合は実在するアプリを選び、「往復を試す」を押す。トリガーキー＋1 で選んだアプリへ移動し、キーを離して同じ操作でガイドに戻る。「数字キーを有効にする」を選ぶと、以後は 1・2・3 が各番号のアプリに切り替える。「参照…」で外付けドライブなどのアプリも選べる。
+5. 停止や終了はメニューバーから行う。ユーザーを切り替えたときやスリープ時も停止する。メニューで停止理由を確認し、再開できる。再起動後は設定を確認して有効にする。
 
 ### すでにキーを割り当てている場合
 
 - **CapsLock が競合する**場合は、表示された割り当てを残したまま別のキーボードや「英数」を選べる。自動確認は macOS の修飾キー設定と読み取れる HID マッピングが対象。Karabiner、Raycast、キーボード本体での割り当ては、それぞれの設定を確認する。
 - **F19／F20 を使っている**場合は、使っていない方を予約する。予約中はそのキーを CapsLock 経由の入力と同じように扱う。F18 と予約していない方のキーは通常どおり使える。両方使う場合は英数または停止を選ぶ。
 - **既存の Hyper ショートカットを使う**場合は、競合する機能を設定でオフにする。「未割り当てキーを他アプリへ渡す」をオンにすると、未割り当ての組み合わせを Command＋Control＋Option＋Shift 付きで送る。有効なアプリ内割り当てが先に処理され、ピリオドは遮断される。
-- **Cursor／VS Code で独自のショートカットを使う**場合は、C と T を個別にオフにできる。C は Cursor が前面で Command＋L、ほかのアプリが前面なら 1 番のアプリへ移動する。T は Cursor または VS Code が前面で Command＋J を送る。
+- **Cursor／VS Code で独自のショートカットを使う**場合は、C と T を個別にオフにできる。C は Cursor が前面で Command＋L、ほかのアプリが前面なら Cursor へ移動する。1 番のアプリは自由に変更できる。T は Cursor または VS Code が前面で Command＋J を送る。
 - **復元に失敗した**場合は、メニューや設定画面で「復元を再試行」する。外部ツールで割り当てを変更する場合は、先にアプリを停止する。macOS のキー割り当てはキーボードごとに配列単位で更新するため、別ツールがまったく同じタイミングで書き込んだ変更までは保護できない。
 - **旧版の CapsLock → F18 が残っている**場合は、旧版が変更したキーボードを特定できないため、その状態を案内する。元の設定ツールで対象の割り当てを確認するか、再起動後に再確認する。
 
@@ -42,7 +43,7 @@ Mac と Windows の実機では、まだ押して確認していない。
 brew install --cask karabiner-elements
 ```
 
-または https://karabiner-elements.pqrs.org/ から入れる。
+または [Karabiner-Elements](https://karabiner-elements.pqrs.org/) から入れる。トリガー押下を判別するため 15.5.19 以降を使用する。[Karabiner の変数式](https://karabiner-elements.pqrs.org/docs/json/complex-modifications-manipulator-definition/to/set-variable/)
 初回に「入力監視」と「ドライバ拡張」の許可を求められる。システム設定で許可する。
 
 ## 2. ファイルを置いてから、画面で有効にする
@@ -51,12 +52,14 @@ brew install --cask karabiner-elements
 
 https://karabiner-elements.pqrs.org/docs/json/location/
 
-リポジトリのフォルダで:
+リポジトリのフォルダで配置先を確認し、導入します。
 
 ```bash
-mkdir -p ~/.config/karabiner/assets/complex_modifications
-cp mac/karabiner/hyper-capslock.json ~/.config/karabiner/assets/complex_modifications/
+python3 cli/hypercapslock.py install --platform mac --dry-run
+python3 cli/hypercapslock.py install --platform mac
 ```
+
+同名の独自設定がある場合、導入は保留されます。元の内容を保管して入れ替える手順は[既存ファイルの扱い](../docs/AGENT_GUIDE.md)にあります。
 
 Karabiner-Elements の設定を開き、「Complex Modifications」→「Add predefined rule」を開く。
 画面の一覧では「Hyper CapsLock — AI開発のコックピット」と表示される。その中から、次の2つだけを「Enable」する。
@@ -65,6 +68,8 @@ Karabiner-Elements の設定を開き、「Complex Modifications」→「Add pre
 2. `2. 安全`
 
 `3` 以降は、次の確認が終わるまで「Enable」しない。`5. 第2弾`、`6. 任意・JIS`、`7. 任意` は、自分で足すときまで「Enable」しない。
+
+旧版から更新するときは、以前に有効化した Hyper CapsLock のルールを外し、使うルールを新しいファイルから追加し直す。Karabiner は有効化したルールのコピーを保持するため、ファイルの交換だけでは入力の判定は切り替わらない。
 
 ## 3. 最初の成功
 
@@ -75,6 +80,8 @@ Karabiner-EventViewer を開く。
 
 > [!WARNING]
 > macOS では、割り当てるまで Q、W、H を押さない。`Command+Q` は終了、`Command+W` は閉じる、`Command+H` は隠す、という動作をアプリが持つことがある。ほかの修飾が付いていてもそうなるかは未確認。
+
+付属ルールは CapsLock／英数の押下中だけ反応する。通常の解放後、物理4修飾と数字だけを押しても Hyper CapsLock のアプリ切替は起きない。押したままキーボードを外した場合は、再接続して同じトリガーを一度押して離す。EventViewer の Variables で `hypercapslock_caps_held` と `hypercapslock_eisuu_held` が両方 0（または未設定）なら元に戻っている。再接続できず 1 が残ったときは、Karabiner を再起動してから既存の4修飾ショートカットを使う。
 
 200ミリ秒より長く押してから離すと、`Esc` にはならない。これは、すぐ離す操作と長押しの境界で、200という数字はこちらの選択。
 
@@ -92,11 +99,14 @@ Karabiner-EventViewer を開く。
 ## 5. 外し方
 
 1. 「Complex Modifications」の一覧で、入れたルールを外す。
-2. コピーしたファイルを消す。
+2. リポジトリのフォルダで解除後に戻るファイルを確認し、実行します。
 
 ```bash
-rm ~/.config/karabiner/assets/complex_modifications/hyper-capslock.json
+python3 cli/hypercapslock.py uninstall --platform mac --dry-run
+python3 cli/hypercapslock.py uninstall --platform mac --yes
 ```
+
+配置後に編集していて解除が保留された場合は、両方のコマンドに `--keep-edits` を追加します。編集版を表示された場所に保存し、以前の設定があれば元に戻します。以前に手動でコピーした管理外のファイルはそのまま残ります。
 
 ルールを外すと、`CapsLock` は macOS の元の動作に戻る。
 Karabiner-Elements 自体を終了すると、ほかの Karabiner のルールも止まる。Hyper だけをやめるときは、アプリは終了せず、ルールだけを外す。

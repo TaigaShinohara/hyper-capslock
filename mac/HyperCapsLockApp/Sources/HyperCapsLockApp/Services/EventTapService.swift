@@ -147,7 +147,7 @@ final class EventTapService: @unchecked Sendable {
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         let kind: KeyEventKind = (type == .keyDown) ? .keyDown : .keyUp
-        let nowMs = Int64(ProcessInfo.processInfo.systemUptime * 1000.0)
+        let eventTimeMs = Int64(event.timestamp / 1_000_000)
 
         lock.lock()
         let config = configSnapshot
@@ -156,14 +156,13 @@ final class EventTapService: @unchecked Sendable {
             keyCode: keyCode,
             kind: kind,
             isAutorepeat: isAutorepeat,
-            timestampMs: nowMs,
+            timestampMs: eventTimeMs,
             frontmostBundleIdentifier: frontBundleID,
             modifierBits: event.flags.rawValue
         )
         let wasHolding = engine.isHolding
         let decision = engine.handle(input, config: config)
-        let shouldPlayTriggerSound = config.onboardingStep == .completed && config.companionSoundEnabled
-            && !wasHolding && engine.isHolding
+        let shouldPlayTriggerSound = config.companionSoundEnabled && !wasHolding && engine.isHolding
         let outputTag = decision.feedback?.isEscTap == true ? escapeTestTag : Self.syntheticEventTag
         lock.unlock()
 

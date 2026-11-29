@@ -14,10 +14,14 @@
             }
           },
           "to": [
+            { "set_variable": { "name": "hypercapslock_caps_held", "value": 1 } },
             {
               "key_code": "left_shift",
               "modifiers": ["left_command", "left_control", "left_option"]
             }
+          ],
+          "to_after_key_up": [
+            { "set_variable": { "name": "hypercapslock_caps_held", "value": 0 } }
           ],
           "to_if_alone": [
             {
@@ -45,6 +49,9 @@
             {
               "key_code": "vk_none"
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         }
       ]
@@ -68,6 +75,7 @@
             }
           ],
           "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" },
             {
               "type": "frontmost_application_if",
               "bundle_identifiers": ["^com\\.todesktop\\.230313mzl4w4u92$"],
@@ -91,6 +99,7 @@
             }
           ],
           "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" },
             {
               "type": "frontmost_application_unless",
               "bundle_identifiers": ["^com\\.todesktop\\.230313mzl4w4u92$"]
@@ -113,6 +122,7 @@
             }
           ],
           "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" },
             {
               "type": "frontmost_application_if",
               "bundle_identifiers": [
@@ -137,6 +147,7 @@
             }
           ],
           "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" },
             {
               "type": "frontmost_application_unless",
               "bundle_identifiers": [
@@ -164,6 +175,9 @@
               "shell_command": "/usr/bin/open -a Cursor",
               "repeat": false
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         },
         {
@@ -179,6 +193,9 @@
               "shell_command": "/usr/bin/open -a \"Google Chrome\"",
               "repeat": false
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         },
         {
@@ -194,6 +211,9 @@
               "shell_command": "/usr/bin/open -a Terminal",
               "repeat": false
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         }
       ]
@@ -209,7 +229,10 @@
               "mandatory": ["command", "control", "option", "shift"]
             }
           },
-          "to": [{ "key_code": "left_arrow" }]
+          "to": [{ "key_code": "left_arrow" }],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
+          ]
         },
         {
           "type": "basic",
@@ -219,7 +242,10 @@
               "mandatory": ["command", "control", "option", "shift"]
             }
           },
-          "to": [{ "key_code": "down_arrow" }]
+          "to": [{ "key_code": "down_arrow" }],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
+          ]
         },
         {
           "type": "basic",
@@ -229,7 +255,10 @@
               "mandatory": ["command", "control", "option", "shift"]
             }
           },
-          "to": [{ "key_code": "up_arrow" }]
+          "to": [{ "key_code": "up_arrow" }],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
+          ]
         },
         {
           "type": "basic",
@@ -239,7 +268,10 @@
               "mandatory": ["command", "control", "option", "shift"]
             }
           },
-          "to": [{ "key_code": "right_arrow" }]
+          "to": [{ "key_code": "right_arrow" }],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
+          ]
         },
         {
           "type": "basic",
@@ -254,6 +286,9 @@
               "key_code": "left_arrow",
               "modifiers": ["left_command"]
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         },
         {
@@ -269,6 +304,9 @@
               "key_code": "right_arrow",
               "modifiers": ["left_command"]
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         },
         {
@@ -284,6 +322,9 @@
               "key_code": "left_arrow",
               "modifiers": ["left_option"]
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         },
         {
@@ -299,6 +340,9 @@
               "key_code": "right_arrow",
               "modifiers": ["left_option"]
             }
+          ],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
           ]
         }
       ]
@@ -315,10 +359,14 @@
             }
           },
           "to": [
+            { "set_variable": { "name": "hypercapslock_eisuu_held", "value": 1 } },
             {
               "key_code": "left_shift",
               "modifiers": ["left_command", "left_control", "left_option"]
             }
+          ],
+          "to_after_key_up": [
+            { "set_variable": { "name": "hypercapslock_eisuu_held", "value": 0 } }
           ],
           "to_if_alone": [
             {
@@ -342,7 +390,10 @@
               "mandatory": ["command", "control", "option", "shift"]
             }
           },
-          "to": [{ "key_code": "vk_none" }]
+          "to": [{ "key_code": "vk_none" }],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
+          ]
         },
         {
           "type": "basic",
@@ -352,7 +403,10 @@
               "mandatory": ["command", "control", "option", "shift"]
             }
           },
-          "to": [{ "key_code": "vk_none" }]
+          "to": [{ "key_code": "vk_none" }],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
+          ]
         },
         {
           "type": "basic",
@@ -362,7 +416,10 @@
               "mandatory": ["command", "control", "option", "shift"]
             }
           },
-          "to": [{ "key_code": "vk_none" }]
+          "to": [{ "key_code": "vk_none" }],
+          "conditions": [
+            { "type": "expression_if", "expression": "hypercapslock_caps_held + hypercapslock_eisuu_held > 0" }
+          ]
         }
       ]
     }

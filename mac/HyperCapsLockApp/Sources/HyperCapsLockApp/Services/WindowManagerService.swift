@@ -12,15 +12,20 @@ final class WindowManagerService {
 
         guard let windowElement = focusedWindow(of: appElement) else { return failure("対象ウィンドウを取得できませんでした。") }
 
+        return snapWindow(windowElement, to: side)
+    }
+
+    func snapWindow(_ windowElement: AXUIElement, to side: WindowSnapSide) -> HyperFeedbackEvent {
         let screens = NSScreen.screens
         guard let primaryScreen = screens.first else { return failure("画面を取得できませんでした。") }
         let primaryHeight = primaryScreen.frame.height
 
-        let currentFrame = readAXFrame(of: windowElement)
+        guard let original = readAXFrame(of: windowElement) else {
+            return failure("元の位置とサイズを確認できないため、配置を開始できません。")
+        }
         let targetScreen: NSScreen
-        if let currentFrame,
-           let index = WindowFrameCalculator.bestMatchingScreenIndex(
-               forAXWindowFrame: currentFrame,
+        if let index = WindowFrameCalculator.bestMatchingScreenIndex(
+               forAXWindowFrame: original,
                screenFramesCocoa: screens.map(\.frame),
                primaryScreenHeight: primaryHeight
            )
@@ -35,13 +40,18 @@ final class WindowManagerService {
             primaryScreenHeight: primaryHeight,
             side: side
         )
-        guard applyAXFrame(targetAXFrame, to: windowElement) else {
-            return failure("ウィンドウの位置またはサイズを変更できませんでした。")
-        }
-        guard let frame = readAXFrame(of: windowElement),
-              abs(frame.minX - targetAXFrame.minX) <= 1, abs(frame.minY - targetAXFrame.minY) <= 1,
-              abs(frame.width - targetAXFrame.width) <= 1, abs(frame.height - targetAXFrame.height) <= 1 else {
-            return failure("指定した位置とサイズを確認できませんでした。")
+        if let issue = Self.placeWindow(
+            original: original, target: targetAXFrame, read: { self.readAXFrame(of: windowElement) },
+            setPosition: { point in
+                var value = point
+                return self.setAttribute(kAXPositionAttribute, of: windowElement, value: AXValueCreate(.cgPoint, &value))
+            },
+            setSize: { size in
+                var value = size
+                return self.setAttribute(kAXSizeAttribute, of: windowElement, value: AXValueCreate(.cgSize, &value))
+            }
+        ) {
+            return failure(issue)
         }
         let label = side == .leftHalf ? "左半分" : "右半分"
         return HyperFeedbackEvent(summary: "ウィンドウを" + label + "に配置しました", detail: "位置・サイズを確認済み")
@@ -92,16 +102,45 @@ final class WindowManagerService {
         HyperFeedbackEvent(summary: "ウィンドウ配置を確認できません", detail: detail, isSuccess: false)
     }
 
-    private func applyAXFrame(_ rect: CGRect, to windowElement: AXUIElement) -> Bool {
-        var origin = rect.origin
-        var size = rect.size
-        guard let position = AXValueCreate(.cgPoint, &origin),
-              let dimensions = AXValueCreate(.cgSize, &size) else { return false }
-        let positionKey = kAXPositionAttribute as CFString
-        guard AXUIElementSetAttributeValue(windowElement, positionKey, position) == .success,
-              AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, dimensions) == .success else {
-            return false
+    private func setAttribute(_ name: String, of window: AXUIElement, value: AXValue?) -> Bool {
+        guard let value else { return false }
+        return AXUIElementSetAttributeValue(window, name as CFString, value) == .success
+    }
+
+    /// Some applications accept an AX write but clamp the resulting frame to their minimum size.
+    static func placeWindow(
+        original: CGRect, target: CGRect, read: () -> CGRect?,
+        setPosition: (CGPoint) -> Bool, setSize: (CGSize) -> Bool
+    ) -> String? {
+        func matches(_ frame: CGRect?, _ expected: CGRect) -> Bool {
+            guard let frame else { return false }
+            return abs(frame.minX - expected.minX) <= 1 && abs(frame.minY - expected.minY) <= 1
+                && abs(frame.width - expected.width) <= 1 && abs(frame.height - expected.height) <= 1
         }
-        return AXUIElementSetAttributeValue(windowElement, positionKey, position) == .success
+
+        if matches(original, target) { return nil }
+        // Set the size on the target display. Resizing can move the origin.
+        let positioned = target.origin == original.origin || setPosition(target.origin)
+        let resized = positioned && (target.size == original.size || setSize(target.size))
+        if resized {
+            if !matches(read(), target) { _ = setPosition(target.origin) }
+            if matches(read(), target) { return nil }
+        }
+
+        if !matches(read(), original) {
+            // Try both dimensions even when the app rejects one of the restore writes.
+            _ = setPosition(original.origin)
+            _ = setSize(original.size)
+            _ = setPosition(original.origin)
+        }
+        let actual = read()
+        if matches(actual, original) {
+            return "このウィンドウは分割できません。元の位置とサイズを確認しました。"
+        }
+        if let actual {
+            return String(format: "元の配置に戻せませんでした。現在の位置 (%.0f, %.0f)、サイズ %.0f × %.0f。",
+                          actual.minX, actual.minY, actual.width, actual.height)
+        }
+        return "元の配置への復元を確認できませんでした。対象ウィンドウの位置とサイズを確認してください。"
     }
 }

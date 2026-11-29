@@ -115,7 +115,7 @@ struct HyperCapsLockApp: App {
             }
         } label: {
             Image(systemName: menuBarSymbolName)
-                .accessibilityLabel("Hyper CapsLock、\(appState.runtimeStatus.title)")
+                .accessibilityLabel("Hyper CapsLock、\(appState.runtimeTitle)")
         }
     }
 
@@ -123,7 +123,7 @@ struct HyperCapsLockApp: App {
         switch appState.runtimeStatus {
         case .stopped: "capslock"
         case .waitingForPermission, .blocked, .restorationFailed: "exclamationmark.triangle"
-        case .waitingForInput: "capslock"
+        case .waitingForInput: "keyboard.badge.ellipsis"
         case .running: appState.isHoldingHyper ? "command.square.fill" : "capslock.fill"
         }
     }

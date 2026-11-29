@@ -1,5 +1,6 @@
 import HyperCapsLockCore
 import SwiftUI
+import Accessibility
 
 struct TriggerSetupView: View {
     var appState: AppState
@@ -20,13 +21,25 @@ struct TriggerSetupView: View {
             .pickerStyle(.segmented)
 
             if appState.config.triggerMode.usesEisuu {
-                Text("JIS キーボードの「英数」は、入力ソースの切り替えに代わって、単押しで Esc、長押しでショートカットになります。")
+                Text("JIS キーボードの「英数」を短く押すと Esc になります。有効中は英数キーによる入力ソースの切り替えが止まります。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if appState.config.triggerMode.usesCapsLock {
+                if appState.voiceOverEnabled && !appState.runtimeStatus.isOperational {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(AppState.voiceOverWarning)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("JIS 英数を選んで Caps Lock を残す") { appState.setTriggerMode(.eisuu) }
+                        Toggle("VoiceOver を Control＋Option で操作できることを確認しました", isOn: Binding(
+                            get: { appState.voiceOverUsesOtherModifier },
+                            set: { appState.voiceOverUsesOtherModifier = $0 }
+                        ))
+                    }
+                    .onAppear { AccessibilityNotification.Announcement(AppState.voiceOverWarning).post() }
+                }
                 capsLockSetup
             }
         }
@@ -38,7 +51,7 @@ struct TriggerSetupView: View {
 
     private var capsLockSetup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("選んだキーボードの CapsLock は単押しで Esc、長押しでショートカットになります。変換に \(appState.config.capsLockReservedKey.title) を使います。有効中は、どのキーボードでもこのファンクションキーを直接押すと Hyper として扱います。")
+            Text("選んだキーボードの CapsLock を短く押すと Esc になります。変換に \(appState.config.capsLockReservedKey.title) を使います。有効中は、どのキーボードでもこのファンクションキーを直接押すとトリガーとして扱います。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +94,7 @@ struct TriggerSetupView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Button("キーボードを再読み込み", action: appState.refreshSetup)
+                    Button("キーボードを再読み込み", action: appState.recheckSetup)
                 }
                 .padding(.top, 8)
             }
@@ -90,15 +103,18 @@ struct TriggerSetupView: View {
                 Label(issue, systemImage: "exclamationmark.triangle")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("接続と設定を再確認", action: appState.refreshSetup)
+                Button("接続と設定を再確認", action: appState.recheckSetup)
             }
 
             if !appState.capsLockConflicts.isEmpty {
                 ModifierConflictWarningCard(
                     conflicts: appState.capsLockConflicts,
                     onOpenKeyboardSettings: appState.openKeyboardModifierSettings,
-                    onRecheck: appState.refreshSetup
+                    onRecheck: appState.recheckSetup
                 )
+            }
+            if let message = appState.setupRecheckMessage {
+                Text(message).font(.caption).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

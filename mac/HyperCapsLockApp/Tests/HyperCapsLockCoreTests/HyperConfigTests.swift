@@ -4,10 +4,10 @@ import Testing
 
 @Suite("HyperConfig Tests")
 struct HyperConfigTests {
-    @Test("デフォルトで相棒ボイスは有効になっている")
-    func defaultCompanionSoundIsEnabled() {
+    @Test("初回は音を選択するまで無音")
+    func defaultCompanionSoundIsOff() {
         let config = HyperConfig()
-        #expect(config.companionSoundEnabled == true)
+        #expect(!config.companionSoundEnabled)
     }
 
     @Test("companionSoundEnabledを含まない旧JSONをデコードしてもデフォルトONで復元される")

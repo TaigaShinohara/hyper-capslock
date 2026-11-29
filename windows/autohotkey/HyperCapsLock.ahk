@@ -25,8 +25,16 @@ global blockedEnters := Map()
 global priorEnters := Map()
 
 kanataHit := ""
-; v1.12.0 の Windows x64 zip で確認した名前。arm64 や、名前を変えた exe は検出できない。
-for name in ["kanata_windows_gui_winIOv2_x64.exe", "kanata_windows_tty_winIOv2_x64.exe", "kanata_windows_gui_winIOv2_cmd_allowed_x64.exe", "kanata_windows_tty_winIOv2_cmd_allowed_x64.exe", "kanata_windows_gui_wintercept_x64.exe", "kanata_windows_tty_wintercept_x64.exe", "kanata_windows_gui_wintercept_cmd_allowed_x64.exe", "kanata_windows_tty_wintercept_cmd_allowed_x64.exe"] {
+; この手順の kanata.exe と公式 v1.12.0 の x64 / arm64 バイナリを確認する。
+kanataNames := ["kanata.exe"]
+for arch in ["x64", "arm64"] {
+    for frontend in ["gui", "tty"] {
+        for variant in ["winIOv2", "winIOv2_cmd_allowed", "wintercept", "wintercept_cmd_allowed"] {
+            kanataNames.Push("kanata_windows_" frontend "_" variant "_" arch ".exe")
+        }
+    }
+}
+for name in kanataNames {
     if ProcessExist(name) {
         kanataHit := name
         break
@@ -74,10 +82,10 @@ SetCapsLockState "AlwaysOff"
     HyperSend("#{Right}")
 }
 *c:: {
-    HyperChat()
+    HyperEditorShortcut("c")
 }
 *t:: {
-    HyperPanel()
+    HyperEditorShortcut("t")
 }
 #HotIf
 
@@ -158,16 +166,17 @@ HyperSend(keys) {
     Send keys
 }
 
-HyperChat() {
+HyperEditorShortcut(key) {
     global hyperUsed := true
-    if WinActive("ahk_exe Cursor.exe")
-        Send "^{l}"
-    else
-        Send "#1"
+    keys := EditorShortcut(key, WinActive)
+    if (keys != "")
+        Send keys
 }
 
-HyperPanel() {
-    global hyperUsed := true
-    if WinActive("ahk_exe Cursor.exe") || WinActive("ahk_exe Code.exe")
-        Send "^{j}"
+EditorShortcut(key, isActive) {
+    if (key = "c")
+        return isActive("ahk_exe Cursor.exe") ? "^{l}" : "#1"
+    if (key = "t" && (isActive("ahk_exe Cursor.exe") || isActive("ahk_exe Code.exe")))
+        return "^{j}"
+    return ""
 }
