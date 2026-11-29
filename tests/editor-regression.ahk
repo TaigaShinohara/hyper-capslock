@@ -12,11 +12,15 @@ TestEditor() {
         ["WindowsTerminal.exe", "#1", ""],
         ["chrome.exe", "#1", ""]
     ] {
-        isActive := (query) => query = ("ahk_exe " entry[1])
+        isActive := MatchesForeground.Bind(entry[1])
         if (EditorShortcut("c", isActive) != entry[2] || EditorShortcut("t", isActive) != entry[3]) {
             FileAppend "Unexpected C/T routing for " entry[1] "`n", "**"
             ExitApp 1
         }
     }
     ExitApp 0
+}
+
+MatchesForeground(executable, query) {
+    return query = ("ahk_exe " executable)
 }
