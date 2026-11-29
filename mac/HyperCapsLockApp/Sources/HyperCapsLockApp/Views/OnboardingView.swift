@@ -140,13 +140,17 @@ struct OnboardingView: View {
 
     private var starterStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(appState.config.hasHoldShortcuts ? "数字キーでアプリの往復を試す" : "現在は単押し Esc のみ")
-                .font(.headline)
-
-            Text("アプリを選んで「往復を試す」を押すと、トリガーキー＋1 でそのアプリへ移動し、もう一度同じキーでガイドに戻れます。完了後の数字キーは、各番号のアプリに切り替えます。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if appState.isStarterTrialEnabled {
+                Text("数字キー1の試用")
+                    .font(.headline)
+            } else {
+                Text(appState.config.hasHoldShortcuts ? "数字キーでアプリの往復を試す" : "現在は単押し Esc のみ")
+                    .font(.headline)
+                Text("アプリを選んで「往復を試す」を押すと、トリガーキー＋1 でそのアプリへ移動し、もう一度同じキーでガイドに戻れます。完了後の数字キーは、各番号のアプリに切り替えます。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             ShortcutAppPicker(appState: appState, slot: 1, target: $appState.starterTrialTarget)
                 .disabled(appState.isStarterTrialEnabled)
