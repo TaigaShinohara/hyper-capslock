@@ -35,7 +35,7 @@ https://manual.raycast.com/hyper-key
 
 割り当て表は [割り当て表](../docs/keymap.md)。確認の手順は [確認の手順](../docs/TESTING.md)。
 
-Mac と Windows の実機では、まだ押して確認していない。
+このKarabiner設定での物理キー押下は未確認。
 
 ## 1. Karabiner-Elements を入れる
 

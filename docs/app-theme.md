@@ -2,7 +2,7 @@
 
 2026-11-28 決定。本人の指示「アプリ全体の色はアイコンの色に揃える」で、macOS アプリの色を正式アイコンから採ったパレットに統一した。正本はこのファイル。実装は `mac/HyperCapsLockApp/Sources/HyperCapsLockApp/Views/AppTheme.swift`。
 
-Mac と Windows の実機では、まだ押して確認していない。
+キー操作の実機検証は[確認記録](TESTING.md#実機とciの確認記録)を参照。
 
 ## パレット（アイコンからの採取色）
 

@@ -3,7 +3,7 @@
 このファイルが割り当て表の正本。確認の手順は [確認の手順](TESTING.md)。
 macOS で迷わないため、まずネイティブアプリでキーと変更内容を選び、権限を許可してから Esc を試す。Karabiner、WindowsのKanata・AutoHotkeyは代替導線。
 
-Mac と Windows の実機では、まだ押して確認していない。
+Macの内蔵JISで確認した操作と、Windowsでの検証範囲は[確認記録](TESTING.md#実機とciの確認記録)にまとめた。
 
 ## 往復
 

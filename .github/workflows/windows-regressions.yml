@@ -88,3 +88,20 @@ jobs:
           Write-Host "Testing editor shortcuts"
           & $exe.FullName /ErrorStdOut tests/editor-regression.ahk | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "AutoHotkey editor shortcut regression failed" }
+
+      - name: Verify shortcut delivery to foreground Windows forms
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $fixture = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'foreground fixtures')
+          $program = Join-Path $fixture.FullName 'Cursor.exe'
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $source = (Get-Item -LiteralPath 'tests/windows/ShortcutWindow.cs').FullName
+          & $compiler /nologo /target:winexe "/out:$program" /reference:System.Windows.Forms.dll $source
+          if ($LASTEXITCODE -ne 0) { throw "Could not compile the test window" }
+          foreach ($name in 'Code.exe', 'WindowsTerminal.exe', 'chrome.exe') {
+            Copy-Item -LiteralPath $program -Destination (Join-Path $fixture.FullName $name)
+          }
+          $ahk = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'ahk') -Recurse -Filter AutoHotkey64.exe -File | Select-Object -First 1
+          & $ahk.FullName /ErrorStdOut tests/windows/editor-foreground.ahk $fixture.FullName | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Foreground keyboard routing test failed" }
