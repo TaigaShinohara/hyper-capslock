@@ -21,7 +21,7 @@ struct TriggerSetupView: View {
             .pickerStyle(.segmented)
 
             if appState.config.triggerMode.usesEisuu {
-                Text("JIS キーボードの「英数」を短く押すと Esc になります。有効中は英数キーによる入力ソースの切り替えが止まります。")
+                Text("JIS の英数キーは短押しで Esc になります。有効中は入力ソースの切り替えに使えません。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -51,7 +51,7 @@ struct TriggerSetupView: View {
 
     private var capsLockSetup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("選んだキーボードの CapsLock を短く押すと Esc になります。変換に \(appState.config.capsLockReservedKey.title) を使います。有効中は、どのキーボードでもこのファンクションキーを直接押すとトリガーとして扱います。")
+            Text("対象キーボードの CapsLock は短押しで Esc になり、\(appState.config.capsLockReservedKey.title) を予約します。有効中は、どのキーボードでもこのファンクションキーがトリガーになります。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

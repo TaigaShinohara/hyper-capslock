@@ -45,9 +45,9 @@ struct OnboardingView: View {
     private var stepIndicator: some View {
         let label: String
         switch appState.config.onboardingStep {
-        case .permissions: label = "1 / 3　キーの選択"
-        case .testEsc: label = "2 / 3　Esc の確認"
-        case .starter, .completed: label = "3 / 3　アプリの往復（任意）"
+        case .permissions: label = "1 / 2　キーの選択"
+        case .testEsc: label = "2 / 2　Esc の確認"
+        case .starter, .completed: label = "任意　数字キーの試用"
         }
         return Text(label)
             .font(.subheadline)
@@ -60,14 +60,9 @@ struct OnboardingView: View {
                 .font(.headline)
             TriggerSetupView(appState: appState)
 
-            Divider()
-
-            Toggle("トリガーを押すたびに「相棒の声」を鳴らす", isOn: $appState.config.companionSoundEnabled)
-            Button("相棒の声を試聴", action: appState.previewCompanionSound)
-
             VStack(alignment: .leading, spacing: 6) {
                 if appState.isAccessibilityTrusted {
-                    Label("アクセシビリティは許可済みです", systemImage: "checkmark.circle")
+                    Label("アクセシビリティは許可済み", systemImage: "checkmark.circle")
                     Text("「有効にして試す」を選ぶとキー変換が始まります。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -83,7 +78,6 @@ struct OnboardingView: View {
 
             switch appState.runtimeStatus {
             case .blocked, .restorationFailed:
-                LiveTestBannerView(appState: appState)
                 RuntimeIssueActionsView(appState: appState)
             default:
                 if !appState.runtimeIssues.isEmpty {
@@ -95,7 +89,7 @@ struct OnboardingView: View {
 
     private var testStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("単押しで Esc になるか確認")
+            Text("選んだキーを短く押して Esc を確認")
                 .font(.headline)
 
             switch appState.runtimeStatus {
@@ -133,31 +127,26 @@ struct OnboardingView: View {
                 EmptyView()
             }
 
-            LiveTestBannerView(appState: appState)
-            RuntimeIssueActionsView(appState: appState)
+            if showsRuntimeIssues {
+                RuntimeIssueActionsView(appState: appState)
+            }
         }
     }
 
     private var starterStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if appState.isStarterTrialEnabled {
-                Text("数字キー1の試用")
-                    .font(.headline)
-            } else {
-                Text(appState.config.hasHoldShortcuts ? "数字キーでアプリの往復を試す" : "現在は単押し Esc のみ")
-                    .font(.headline)
-                Text("アプリを選んで「往復を試す」を押すと、トリガーキー＋1 でそのアプリへ移動し、もう一度同じキーでガイドに戻れます。完了後の数字キーは、各番号のアプリに切り替えます。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("数字キーの試用")
+                .font(.headline)
+            Text("アプリを選び、Hyper+1 で往復を試します。必要な場合だけ続けてください。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
 
             ShortcutAppPicker(appState: appState, slot: 1, target: $appState.starterTrialTarget)
                 .disabled(appState.isStarterTrialEnabled)
 
             if appState.isStarterTrialEnabled, trialIsReady {
                 if appState.isStarterTestVerified {
-                    Label("\(appState.starterTrialTarget.name) に切り替わり、ガイドに戻ったことを確認しました", systemImage: "checkmark.circle.fill")
+                    Label("往復を確認：\(appState.starterTrialTarget.name)", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(AppTheme.teal)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -172,8 +161,9 @@ struct OnboardingView: View {
                 }
             }
 
-            LiveTestBannerView(appState: appState)
-            RuntimeIssueActionsView(appState: appState)
+            if showsRuntimeIssues {
+                RuntimeIssueActionsView(appState: appState)
+            }
         }
     }
 
@@ -200,13 +190,17 @@ struct OnboardingView: View {
                 HStack {
                     Button("キー選択に戻る", action: appState.restartTrialSetup)
                     Spacer()
-                    Button("停止して設定を開く", action: openInactiveSettings)
                     if trialIsReady {
-                        Button("次へ") {
-                            appState.advanceOnboarding(to: .starter)
+                        Menu("その他") {
+                            Button("数字キーを試す") {
+                                appState.advanceOnboarding(to: .starter)
+                            }
+                            Button("停止して設定を開く", action: openInactiveSettings)
                         }
-                        .buttonStyle(.borderedProminent)
+                        Button("完了", action: finishWithoutStarter)
+                            .buttonStyle(.borderedProminent)
                     } else if case .stopped = appState.runtimeStatus {
+                        Button("停止して設定を開く", action: openInactiveSettings)
                         Button("有効にして試す", action: appState.startTrial)
                             .buttonStyle(.borderedProminent)
                             .disabled(appState.startObstacle != nil || !appState.isAccessibilityTrusted)
@@ -217,16 +211,25 @@ struct OnboardingView: View {
                     Button("キー選択に戻る", action: appState.restartTrialSetup)
                     Spacer()
                     if trialIsReady {
-                        Button(appState.config.hasHoldShortcuts ? "今の割り当てで完了" : "Esc のみで使う", action: finishWithoutStarter)
                         if appState.isStarterTestVerified && appState.isStarterTrialEnabled {
-                            Button("数字キーを有効にする") {
+                            Menu("その他") {
+                                Button("Esc のみで完了", action: finishWithoutStarter)
+                            }
+                            Button("数字キーを有効にして完了") {
                                 appState.finishOnboarding(keepEnabled: true)
                             }
                             .buttonStyle(.borderedProminent)
                         } else if !appState.isStarterTrialEnabled {
-                            Button("往復を試す", action: appState.enableStarterTrial)
+                            Menu("その他") {
+                                Button("停止して設定を開く", action: openInactiveSettings)
+                            }
+                            Button("Esc のみで完了", action: finishWithoutStarter)
                                 .buttonStyle(.borderedProminent)
+                            Button("往復を試す", action: appState.enableStarterTrial)
                                 .disabled(!appState.starterTargetAvailable)
+                        } else {
+                            Button("Esc のみで完了", action: finishWithoutStarter)
+                                .buttonStyle(.borderedProminent)
                         }
                     } else {
                         Button("停止して設定を開く", action: openInactiveSettings)
@@ -238,6 +241,13 @@ struct OnboardingView: View {
 
     private var trialIsReady: Bool {
         appState.isTriggerVerified && appState.runtimeStatus.isOperational
+    }
+
+    private var showsRuntimeIssues: Bool {
+        switch appState.runtimeStatus {
+        case .waitingForPermission, .restorationFailed, .blocked: true
+        default: !appState.runtimeIssues.isEmpty
+        }
     }
 
     private func openInactiveSettings() {
