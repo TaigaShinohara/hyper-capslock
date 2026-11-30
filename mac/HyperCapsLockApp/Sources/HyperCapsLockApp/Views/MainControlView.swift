@@ -10,7 +10,7 @@ struct MainControlView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 header
-                if !appState.runtimeStatus.isOperational, let obstacle = appState.startObstacle {
+                if case .stopped = appState.runtimeStatus, let obstacle = appState.startObstacle {
                     Text(obstacle)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
@@ -29,8 +29,6 @@ struct MainControlView: View {
 
                     triggerSection
                     starterSection
-                    editorSection
-                    companionSoundSection
                     optionalFeaturesSection
                     advancedSection
                 }
@@ -88,7 +86,7 @@ struct MainControlView: View {
             Text("トリガーキー")
                 .font(.headline)
             TriggerSetupView(appState: appState)
-            Text("キーや対象を変えると停止します。ユーザーの切り替え、スリープ、アプリの再起動、キーボードの接続変更のあとも、状態を確認して有効にしてください。")
+            Text("キー変更、スリープ、ユーザー切り替えのあとに停止します。再開前に状態を確認してください。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -103,12 +101,14 @@ struct MainControlView: View {
                 .font(.headline)
                 .toggleStyle(.switch)
 
-            ShortcutAppPicker(appState: appState, slot: 1, target: $appState.config.slot1App)
-            ShortcutAppPicker(appState: appState, slot: 2, target: $appState.config.slot2App)
-            ShortcutAppPicker(appState: appState, slot: 3, target: $appState.config.slot3App)
+            if appState.config.starterEnabled {
+                ShortcutAppPicker(appState: appState, slot: 1, target: $appState.config.slot1App)
+                ShortcutAppPicker(appState: appState, slot: 2, target: $appState.config.slot2App)
+                ShortcutAppPicker(appState: appState, slot: 3, target: $appState.config.slot3App)
 
-            Button("アプリ一覧を再読み込み", action: appState.refreshInstalledApps)
-                .controlSize(.small)
+                Button("アプリ一覧を再読み込み", action: appState.refreshInstalledApps)
+                    .controlSize(.small)
+            }
         }
         .padding(14)
         .cockpitCardSurface()
@@ -141,51 +141,13 @@ struct MainControlView: View {
             .accessibilityLabel("エディタのパネル（T）")
             .accessibilityHint("Cursor または VS Code に Command + J を送ります。")
         }
-        .padding(14)
-        .cockpitCardSurface()
-    }
-
-    private var companionSoundSection: some View {
-        HStack(spacing: 12) {
-            Image(systemName: appState.config.companionSoundEnabled ? "waveform.circle.fill" : "speaker.slash.circle")
-                .font(.title3)
-                .foregroundStyle(appState.config.companionSoundEnabled ? AppTheme.teal : Color.secondary)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("相棒の声")
-                    .font(.subheadline.weight(.semibold))
-                Text("キー変換中に \(appState.config.triggerMode.keyInstructionName) を押すと鳴ります。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer()
-
-            Button {
-                appState.previewCompanionSound()
-            } label: {
-                Image(systemName: "speaker.wave.2")
-                    .font(.caption)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("相棒の声を試聴する")
-            .accessibilityLabel("相棒の声を試聴する")
-
-            Toggle("相棒の声を有効にする", isOn: $appState.config.companionSoundEnabled)
-                .toggleStyle(.switch)
-                .labelsHidden()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .cockpitCardSurface()
     }
 
     private var optionalFeaturesSection: some View {
-        DisclosureGroup("移動とウィンドウ", isExpanded: $showOptionalFeatures) {
+        DisclosureGroup("追加ショートカット", isExpanded: $showOptionalFeatures) {
             VStack(alignment: .leading, spacing: 12) {
+                editorSection
+
                 Toggle(isOn: $appState.config.windowSplitEnabled) {
                     shortcutDescription("ウィンドウの左右分割", keys: "Q / W", detail: "Q で左半分、W で右半分に配置します。")
                 }
@@ -230,6 +192,34 @@ struct MainControlView: View {
                 if appState.loginItemStatus == .requiresApproval {
                     Button("承認待ち：ログイン項目の設定を開く", action: appState.openLoginItemSettings)
                 }
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("相棒の声")
+                            .font(.subheadline.weight(.semibold))
+                        Text("キー変換中にトリガーを押すと鳴ります。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        appState.previewCompanionSound()
+                    } label: {
+                        Image(systemName: "speaker.wave.2")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("相棒の声を試聴する")
+                    .accessibilityLabel("相棒の声を試聴する")
+
+                    Toggle("相棒の声を有効にする", isOn: $appState.config.companionSoundEnabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+
                 Toggle(isOn: $appState.config.passthroughUnassignedAsFourModifiers) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("未割り当てキーを他アプリへ渡す")
