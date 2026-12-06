@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var appState: AppState?
     var openWindowAction: (() -> Void)?
     private var closeObserver: NSObjectProtocol?
+    private var signalMonitor: TerminationSignalMonitor?
+    private var isTerminatingBySignal = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         closeObserver = NotificationCenter.default.addObserver(
@@ -20,12 +22,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.handleWindowClosing(closingWindow)
             }
         }
+        installTerminationSignalHandling()
         appState?.bootstrap()
         showMainWindow()
     }
 
+    /// SIGTERM / SIGINT / SIGHUP を、通常の終了経路（割り当ての復元 → 終了）に流す。
+    private func installTerminationSignalHandling() {
+        guard signalMonitor == nil else { return }
+        signalMonitor = TerminationSignalMonitor { [weak self] number, isRepeat in
+            guard let self else { return }
+            if isRepeat {
+                // 復元の確認などで終了が進まないときの 2 回目のシグナルは、復元記録を残したまま即座に終える。
+                // 次回起動時に復元される（SIGKILL と同じ扱い）。
+                FileHandle.standardError.write(Data("Hyper CapsLock: 終了を強制しました。次回起動時に割り当てを復元します。\n".utf8))
+                exit(128 + number)
+            }
+            self.isTerminatingBySignal = true
+            NSApp.terminate(nil)
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let appState, !appState.prepareToQuit() else { return .terminateNow }
+        if isTerminatingBySignal {
+            // 応答できる人がいないため、ダイアログで止めない。復元記録は保持され、次回起動時に再確認する。
+            FileHandle.standardError.write(Data("Hyper CapsLock: 割り当てを復元できませんでした。復元記録を保持して終了します。\n".utf8))
+            return .terminateNow
+        }
 
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -47,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let closeObserver {
             NotificationCenter.default.removeObserver(closeObserver)
         }
+        signalMonitor?.cancel()
+        signalMonitor = nil
         appState?.finishTermination()
     }
 
@@ -85,6 +111,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum HyperCapsLockLauncher {
+    static func main() {
+        if CommandLine.arguments.dropFirst().contains(RestoreOnlyCommand.argument) {
+            exit(MainActor.assumeIsolated { HidutilService.runRestoreOnly() })
+        }
+        HyperCapsLockApp.main()
+    }
+}
+
 struct HyperCapsLockApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
