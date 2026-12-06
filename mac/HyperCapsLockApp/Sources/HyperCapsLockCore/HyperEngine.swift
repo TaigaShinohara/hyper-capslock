@@ -47,6 +47,22 @@ public struct HyperModifierFlags: OptionSet, Sendable, Equatable, Hashable {
     public static let shift = HyperModifierFlags(rawValue: 1 << 3)
 
     public static let hyperFour: HyperModifierFlags = [.command, .control, .option, .shift]
+
+    // CGEventFlags と同じビット位置。CapsLockロック・Fn・テンキー等は取り込まない。
+    private static let cgMaskShift: UInt64 = 0x0002_0000
+    private static let cgMaskControl: UInt64 = 0x0004_0000
+    private static let cgMaskAlternate: UInt64 = 0x0008_0000
+    private static let cgMaskCommand: UInt64 = 0x0010_0000
+
+    /// CGEventFlags の生ビットから、物理的に押されている Command/Shift/Control/Option だけを取り出す。
+    public init(physicalCGEventFlagBits bits: UInt64) {
+        var flags: HyperModifierFlags = []
+        if bits & Self.cgMaskCommand != 0 { flags.insert(.command) }
+        if bits & Self.cgMaskControl != 0 { flags.insert(.control) }
+        if bits & Self.cgMaskAlternate != 0 { flags.insert(.option) }
+        if bits & Self.cgMaskShift != 0 { flags.insert(.shift) }
+        self = flags
+    }
 }
 
 /// ウィンドウ配置方向。
@@ -313,15 +329,17 @@ public final class HyperEngine: @unchecked Sendable {
     }
 
     private func handleStarterKey(_ input: HyperKeyInput, config: HyperConfig) -> HyperDecision? {
+        let physical = HyperModifierFlags(physicalCGEventFlagBits: input.modifierBits)
         switch input.keyCode {
         case KeyCodeCatalog.c where config.chatShortcutEnabled:
             let frontID = input.frontmostBundleIdentifier
             if frontID == KeyCodeCatalog.cursorBundleID {
-                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.l, modifiers: .command, repeats: false)
+                let outModifiers = HyperModifierFlags.command.union(physical)
+                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.l, modifiers: outModifiers, repeats: false)
                 activeInterceptedKeys[input.keyCode] = mode
                 return HyperDecision(
                     shouldConsume: true,
-                    actions: [.sendKey(keyCode: KeyCodeCatalog.l, kind: .keyDown, modifiers: .command)],
+                    actions: [.sendKey(keyCode: KeyCodeCatalog.l, kind: .keyDown, modifiers: outModifiers)],
                     isHoldingHyper: true,
                     feedback: HyperFeedbackEvent(
                         summary: "Hyper+C → Cursor に ⌘L を送信",
@@ -346,11 +364,12 @@ public final class HyperEngine: @unchecked Sendable {
         case KeyCodeCatalog.t where config.panelShortcutEnabled:
             let frontID = input.frontmostBundleIdentifier
             if frontID == KeyCodeCatalog.cursorBundleID || frontID == KeyCodeCatalog.vsCodeBundleID {
-                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.j, modifiers: .command, repeats: false)
+                let outModifiers = HyperModifierFlags.command.union(physical)
+                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.j, modifiers: outModifiers, repeats: false)
                 activeInterceptedKeys[input.keyCode] = mode
                 return HyperDecision(
                     shouldConsume: true,
-                    actions: [.sendKey(keyCode: KeyCodeCatalog.j, kind: .keyDown, modifiers: .command)],
+                    actions: [.sendKey(keyCode: KeyCodeCatalog.j, kind: .keyDown, modifiers: outModifiers)],
                     isHoldingHyper: true,
                     feedback: HyperFeedbackEvent(
                         summary: "Hyper+T → ⌘J を送信",
@@ -426,13 +445,15 @@ public final class HyperEngine: @unchecked Sendable {
             return nil
         }
 
+        // 割り当て済みの修飾と物理修飾は和集合で合成する（Hyper+Shift+→ で選択など）。
+        let outModifiers = mapped.modifiers.union(HyperModifierFlags(physicalCGEventFlagBits: input.modifierBits))
         activeInterceptedKeys[input.keyCode] = .mappedKey(
             outputKeyCode: mapped.outputCode,
-            modifiers: mapped.modifiers
+            modifiers: outModifiers
         )
         return HyperDecision(
             shouldConsume: true,
-            actions: [.sendKey(keyCode: mapped.outputCode, kind: .keyDown, modifiers: mapped.modifiers)],
+            actions: [.sendKey(keyCode: mapped.outputCode, kind: .keyDown, modifiers: outModifiers)],
             isHoldingHyper: true,
             feedback: HyperFeedbackEvent(
                 summary: "Hyper+\(KeyCodeCatalog.displayName(for: input.keyCode)) → \(mapped.label)",
