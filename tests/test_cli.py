@@ -9,6 +9,17 @@ def run(args, home):
     r = subprocess.run(CLI+args, capture_output=True, encoding="utf-8", env=env)
     return r
 
+class TestVersion(unittest.TestCase):
+    def test_cli_and_app_versions_match_version_file(self):
+        import plistlib
+        sys.path.insert(0, str(ROOT/"cli"))
+        import hypercapslock_core as core
+        canonical = (ROOT/"VERSION").read_text(encoding="utf-8").strip()
+        with open(ROOT/"mac"/"HyperCapsLockApp"/"Resources"/"Info.plist","rb") as f:
+            plist_version = plistlib.load(f)["CFBundleShortVersionString"]
+        self.assertEqual(core.APP_VERSION, canonical)
+        self.assertEqual(plist_version, canonical)
+
 class TestCLI(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

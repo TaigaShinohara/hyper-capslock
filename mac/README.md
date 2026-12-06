@@ -27,6 +27,13 @@ cd hyper-capslock
 - **復元に失敗した**場合は、メニューや設定画面で「復元を再試行」する。外部ツールで割り当てを変更する場合は、先にアプリを停止する。macOS のキー割り当てはキーボードごとに配列単位で更新するため、別ツールがまったく同じタイミングで書き込んだ変更までは保護できない。
 - **旧版の CapsLock → F18 が残っている**場合は、旧版が変更したキーボードを特定できないため、その状態を案内する。元の設定ツールで対象の割り当てを確認するか、再起動後に再確認する。
 
+### セキュア入力と署名
+
+- **パスワード欄などのセキュア入力中**は、macOS がイベントタップへキーを渡さないため、CapsLock は変換されず、予約した F19／F20 がそのままアプリに届く。無害な仕様で、入力を終えれば元に戻る。
+- **署名とアクセシビリティの許可**は結びついている。`build_app.sh` は Apple Development 証明書があればそれで署名する。無い場合の ad-hoc 署名は、再ビルドのたびに署名IDが変わり、許可が無効になる。そのときは「アクセシビリティ」からアプリを外して追加し直す。証明書があれば、再ビルド後も許可が残る。
+- Hardened Runtime を有効にして署名する。公証（notarization）は行わない。配布するときは Developer ID で署名し、`xcrun notarytool submit` と `xcrun stapler staple` を実行する。証明書と Apple Developer Program が必要。
+- バージョンの正本はリポジトリ直下の `VERSION`。`Info.plist` と CLI の `APP_VERSION` は同じ値にそろえ、`tests/test_cli.py` が一致を確認する。
+
 ## 代替: Karabiner-Elements
 
 ネイティブアプリではなく Karabiner-Elements を使う場合だけ、次の手順を使う。Raycast の Hyper Key はオンにしない。公式の説明では、Karabiner などが同じキーを先に取ると Hyper Key は効かない。
