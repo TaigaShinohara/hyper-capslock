@@ -185,7 +185,7 @@ struct MainControlView: View {
 
                 Toggle("ログイン時にアプリを開く", isOn: Binding(
                     get: { appState.loginItemStatus == .enabled || appState.loginItemStatus == .requiresApproval },
-                    set: appState.applyLaunchAtLogin
+                    set: { appState.applyLaunchAtLogin($0) }
                 ))
                     .font(.subheadline)
 

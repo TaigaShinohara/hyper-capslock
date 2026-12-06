@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   macos:
-    # macos-15 の Swift 6.1.2 は MainControlView.swift の IRGen でコンパイラがクラッシュするため、
+    # macos-15 の Swift 6.1.2 は MainControlView.swift の IRGen でコンパイラがクラッシュした（現在は回避済み）。
     # 開発環境（Swift 6.4）に近い macos-26 を使う。
     runs-on: macos-26
     timeout-minutes: 25
