@@ -147,6 +147,17 @@ final class AppState {
     private var started = false
     private var starterActivation: (target: AppTarget, attempt: UUID)?
     private var starterTimeout: Task<Void, Never>?
+    /// 重い確認をメインスレッド外で行う。結果の反映だけ MainActor で行う。
+    private let mappingProbe = BackgroundWorker<MappingProbeOutcome>()
+    private let appScanner = BackgroundWorker<[AppTarget]>()
+    /// stop()/start() のたびに進める。古い確認結果が停止後の状態を上書きしないための世代番号。
+    private var runtimeEpoch = 0
+
+    private enum MappingProbeOutcome: Sendable {
+        case healthy
+        case conflicts([CapsLockSystemConflict])
+        case failed(String)
+    }
 
     private let readVoiceOverStatus: () -> Bool
 
@@ -158,8 +169,14 @@ final class AppState {
     func bootstrap() {
         guard !started else { return }
         started = true
-        refreshInstalledApps()
-        if Self.loadConfig() == nil {
+        let isFirstLaunch = Self.loadConfig() == nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await reloadInstalledApps()
+            // 初回起動の既定アプリは、一覧が読み終わってから、まだ誰も選んでいない枠にだけ入れる。
+            guard isFirstLaunch,
+                  config.slot1App == .unassigned, config.slot2App == .unassigned, config.slot3App == .unassigned
+            else { return }
             let defaults = appDiscovery.recommendedDefaults(from: installedApps)
             config.slot1App = defaults.slot1
             config.slot2App = defaults.slot2
@@ -329,6 +346,7 @@ final class AppState {
     }
 
     func stop() {
+        runtimeEpoch &+= 1
         systemPauseReason = nil
         if config.isEnabled { config.isEnabled = false }
         eventTapService.stop()
@@ -361,18 +379,31 @@ final class AppState {
     func advanceOnboarding(to step: OnboardingStep) {
         if step == .starter && !isTriggerVerified { return }
         if step == .starter {
-            refreshInstalledApps()
-            starterTrialTarget = installedApps.first { $0.bundleIdentifier == config.slot1App.bundleIdentifier }
-                ?? appDiscovery.recommendedDefaults(from: installedApps).slot1
+            // 読み込み済みの一覧で即座に進み、最新の一覧は裏で読み直して反映する。
+            resolveStarterTrialTarget()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await reloadInstalledApps()
+                if config.onboardingStep == .starter, !isStarterTrialEnabled { resolveStarterTrialTarget() }
+            }
         }
         config.onboardingStep = step
     }
 
+    private func resolveStarterTrialTarget() {
+        starterTrialTarget = installedApps.first { $0.bundleIdentifier == config.slot1App.bundleIdentifier }
+            ?? appDiscovery.recommendedDefaults(from: installedApps).slot1
+    }
+
+    /// 最新のアプリ一覧を裏で読み直してから、試用を有効にする（直後の可否判定は読み直した一覧で行う）。
     func enableStarterTrial() {
-        refreshInstalledApps()
-        guard runtimeStatus.isOperational, isTriggerVerified, starterTargetAvailable else { return }
-        isStarterTrialEnabled = true
-        syncEventTapConfig()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await reloadInstalledApps()
+            guard runtimeStatus.isOperational, isTriggerVerified, starterTargetAvailable else { return }
+            isStarterTrialEnabled = true
+            syncEventTapConfig()
+        }
     }
 
     func resetStarterTrial() {
@@ -411,7 +442,20 @@ final class AppState {
     }
 
     func refreshInstalledApps() {
-        installedApps = appDiscovery.discoverInstalledApps(including: [config.slot1App, config.slot2App, config.slot3App, starterTrialTarget])
+        Task { @MainActor [weak self] in await self?.reloadInstalledApps() }
+    }
+
+    /// /Applications などの走査をメインスレッド外で行い、一覧の反映だけ MainActor で行う。
+    func reloadInstalledApps() async {
+        let saved = [config.slot1App, config.slot2App, config.slot3App, starterTrialTarget]
+        let discovery = appDiscovery
+        let apps = await appScanner.run { discovery.discoverInstalledApps(including: saved) }
+        // 走査中に手動で追加されたアプリ（chooseApplication）は残す。
+        let manual = installedApps.filter { current in
+            !apps.contains { $0.bundleIdentifier == current.bundleIdentifier }
+                && FileManager.default.fileExists(atPath: current.path)
+        }
+        installedApps = (apps + manual).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     func chooseApplication() -> AppTarget? {
@@ -484,16 +528,36 @@ final class AppState {
             return
         }
         if config.triggerMode.usesCapsLock, let selectedKeyboardID {
-            do {
-                try hidutilService.validateActiveMapping()
-                let conflicts = try SystemModifierInspector.detectCapsLockConflicts(keyboardID: selectedKeyboardID)
-                guard conflicts.isEmpty else {
-                    capsLockConflicts = conflicts
-                    blockRuntime("macOS の CapsLock 割り当てが変わったため、キー変換を停止しました。")
-                    return
+            probeCapsLockMapping(keyboardID: selectedKeyboardID)
+        }
+    }
+
+    /// 復元記録の読み込み・IOHID 列挙・IORegistry 走査はメインスレッド外で行う。
+    /// 前回の確認が終わるまで次は始めない。結果は、その間に停止や再開がなければ反映する。
+    private func probeCapsLockMapping(keyboardID: UInt64) {
+        guard !mappingProbe.isRunning else { return }
+        let epoch = runtimeEpoch
+        let validator = hidutilService.makeMappingValidator()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await mappingProbe.run {
+                do {
+                    try validator.validate()
+                    let conflicts = try SystemModifierInspector.detectCapsLockConflicts(keyboardID: keyboardID)
+                    return conflicts.isEmpty ? .healthy : .conflicts(conflicts)
+                } catch {
+                    return .failed(error.localizedDescription)
                 }
-            } catch {
-                blockRuntime(error.localizedDescription)
+            }
+            guard epoch == runtimeEpoch, runtimeStatus.isOperational else { return }
+            switch outcome {
+            case .healthy:
+                break
+            case let .conflicts(conflicts):
+                capsLockConflicts = conflicts
+                blockRuntime("macOS の CapsLock 割り当てが変わったため、キー変換を停止しました。")
+            case let .failed(message):
+                blockRuntime(message)
             }
         }
     }

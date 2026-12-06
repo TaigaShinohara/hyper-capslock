@@ -5,14 +5,14 @@ import HyperCapsLockCore
 /// インストール済みアプリケーションを検出し、切り替え候補を自動選定するサービス。
 @MainActor
 final class AppDiscoveryService {
-    static let guideBundleID = Bundle.main.bundleIdentifier ?? "com.taigashinohara.hyper-capslock"
+    nonisolated static let guideBundleID = Bundle.main.bundleIdentifier ?? "com.taigashinohara.hyper-capslock"
 
-    private func flag(_ key: String, in bundle: Bundle) -> Bool {
+    private nonisolated func flag(_ key: String, in bundle: Bundle) -> Bool {
         let value = bundle.object(forInfoDictionaryKey: key)
         return (value as? NSNumber)?.boolValue ?? (value as? NSString)?.boolValue ?? false
     }
 
-    func target(at url: URL, allowUIElement: Bool = false) -> AppTarget? {
+    nonisolated func target(at url: URL, allowUIElement: Bool = false) -> AppTarget? {
         guard url.pathExtension.lowercased() == "app", let bundle = Bundle(url: url),
               let id = bundle.bundleIdentifier, id != Self.guideBundleID,
               bundle.executableURL.map({ FileManager.default.isExecutableFile(atPath: $0.path) }) == true,
@@ -25,7 +25,7 @@ final class AppDiscoveryService {
         return AppTarget(name: name, bundleIdentifier: id, path: url.path)
     }
 
-    private func resolvedTarget(_ saved: AppTarget) -> AppTarget? {
+    private nonisolated func resolvedTarget(_ saved: AppTarget) -> AppTarget? {
         guard !saved.bundleIdentifier.isEmpty else { return nil }
         if let app = target(at: URL(fileURLWithPath: saved.path), allowUIElement: true), app.bundleIdentifier == saved.bundleIdentifier {
             return app
@@ -35,7 +35,8 @@ final class AppDiscoveryService {
         return app
     }
 
-    func discoverInstalledApps(including savedTargets: [AppTarget] = []) -> [AppTarget] {
+    /// ディスクを走査するため重い。メインスレッド以外から呼べる。
+    nonisolated func discoverInstalledApps(including savedTargets: [AppTarget] = []) -> [AppTarget] {
         let searchDirectories = [
             "/Applications",
             "/System/Applications",

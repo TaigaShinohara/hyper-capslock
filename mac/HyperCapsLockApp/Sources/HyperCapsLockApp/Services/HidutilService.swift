@@ -48,6 +48,18 @@ final class HidutilService {
         try plan.validateActiveMapping()
     }
 
+    /// メインスレッド外で割り当ての整合性を確認するための検証器。
+    /// `HidutilPlan` の所有状態はロックで守られ、復元記録は原子的に書かれる。
+    /// 停止や再開と競合した結果は、呼び出し側が世代番号で捨てる。
+    struct MappingValidator: Sendable {
+        fileprivate let plan: HidutilPlan
+        func validate() throws { try plan.validateActiveMapping() }
+    }
+
+    func makeMappingValidator() -> MappingValidator {
+        MappingValidator(plan: plan)
+    }
+
     func restore() throws {
         try plan.restore()
     }
