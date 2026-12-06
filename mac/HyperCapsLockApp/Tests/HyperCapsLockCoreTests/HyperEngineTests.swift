@@ -441,4 +441,106 @@ struct HyperEngineTests {
         #expect(first.actions == [.activateApp(config.slot1App)])
         #expect(second.actions == [.blocked(reason: "未割り当てキーを安全ガード", inputKeyCode: KeyCodeCatalog.num2)])
     }
+
+    // MARK: - 物理修飾の引き継ぎ
+
+    private static let cgShift: UInt64 = 0x0002_0000
+    private static let cgControl: UInt64 = 0x0004_0000
+    private static let cgOption: UInt64 = 0x0008_0000
+    private static let cgCommand: UInt64 = 0x0010_0000
+    private static let cgCapsLockLock: UInt64 = 0x0001_0000
+    private static let cgFn: UInt64 = 0x0080_0000
+
+    private func pressHyperKey(
+        _ engine: HyperEngine,
+        _ key: Int,
+        _ kind: KeyEventKind = .keyDown,
+        bits: UInt64 = 0,
+        bundle: String? = nil,
+        repeating: Bool = false
+    ) -> HyperDecision {
+        engine.handle(
+            HyperKeyInput(
+                keyCode: key,
+                kind: kind,
+                isAutorepeat: repeating,
+                timestampMs: 100,
+                frontmostBundleIdentifier: bundle,
+                modifierBits: bits
+            ),
+            config: makeDefaultConfig(navigation: true)
+        )
+    }
+
+    @Test("Hyper+Shift+L は Shift 付き → を出し、離すときも同じ修飾")
+    func shiftArrowSelection() {
+        let engine = HyperEngine()
+        _ = pressHyperKey(engine, KeyCodeCatalog.f20)
+        let down = pressHyperKey(engine, KeyCodeCatalog.l, bits: Self.cgShift)
+        #expect(down.actions == [.sendKey(keyCode: KeyCodeCatalog.rightArrow, kind: .keyDown, modifiers: .shift)])
+        let up = pressHyperKey(engine, KeyCodeCatalog.l, .keyUp)
+        #expect(up.actions == [.sendKey(keyCode: KeyCodeCatalog.rightArrow, kind: .keyUp, modifiers: .shift)])
+    }
+
+    @Test("Option 併用と、割り当て済み修飾との和集合")
+    func optionAndUnion() {
+        let engine = HyperEngine()
+        _ = pressHyperKey(engine, KeyCodeCatalog.f20)
+        let h = pressHyperKey(engine, KeyCodeCatalog.h, bits: Self.cgOption)
+        #expect(h.actions == [.sendKey(keyCode: KeyCodeCatalog.leftArrow, kind: .keyDown, modifiers: .option)])
+        // A = ⌘← に Shift → ⌘⇧←（行頭まで選択）
+        let a = pressHyperKey(engine, KeyCodeCatalog.a, bits: Self.cgShift)
+        #expect(a.actions == [.sendKey(keyCode: KeyCodeCatalog.leftArrow, kind: .keyDown, modifiers: [.command, .shift])])
+        // B = ⌥← に Option（重複）と Shift → ⌥⇧←
+        let b = pressHyperKey(engine, KeyCodeCatalog.b, bits: Self.cgOption | Self.cgShift)
+        #expect(b.actions == [.sendKey(keyCode: KeyCodeCatalog.leftArrow, kind: .keyDown, modifiers: [.option, .shift])])
+    }
+
+    @Test("複数の物理修飾を併用できる")
+    func multipleModifiers() {
+        let engine = HyperEngine()
+        _ = pressHyperKey(engine, KeyCodeCatalog.f20)
+        let k = pressHyperKey(engine, KeyCodeCatalog.k, bits: Self.cgShift | Self.cgControl | Self.cgOption | Self.cgCommand)
+        #expect(k.actions == [.sendKey(keyCode: KeyCodeCatalog.upArrow, kind: .keyDown, modifiers: .hyperFour)])
+    }
+
+    @Test("押下中に Shift を離しても keyUp とリピートは押下時の修飾を保つ")
+    func releaseShiftWhileHeld() {
+        let engine = HyperEngine()
+        _ = pressHyperKey(engine, KeyCodeCatalog.f20)
+        _ = pressHyperKey(engine, KeyCodeCatalog.l, bits: Self.cgShift)
+        let repeatDown = pressHyperKey(engine, KeyCodeCatalog.l, bits: 0, repeating: true)
+        #expect(repeatDown.actions == [.sendKey(keyCode: KeyCodeCatalog.rightArrow, kind: .keyDown, modifiers: .shift)])
+        let up = pressHyperKey(engine, KeyCodeCatalog.l, .keyUp, bits: 0)
+        #expect(up.actions == [.sendKey(keyCode: KeyCodeCatalog.rightArrow, kind: .keyUp, modifiers: .shift)])
+    }
+
+    @Test("CapsLock ロック・Fn などの関係ないフラグは取り込まない")
+    func ignoresUnrelatedFlags() {
+        let engine = HyperEngine()
+        _ = pressHyperKey(engine, KeyCodeCatalog.f20)
+        let d = pressHyperKey(engine, KeyCodeCatalog.j, bits: Self.cgCapsLockLock | Self.cgFn | 0x20)
+        #expect(d.actions == [.sendKey(keyCode: KeyCodeCatalog.downArrow, kind: .keyDown, modifiers: [])])
+    }
+
+    @Test("修飾なしは従来どおり、4修飾パススルーは物理修飾に影響されない")
+    func regressionWithoutModifiers() {
+        let engine = HyperEngine()
+        _ = pressHyperKey(engine, KeyCodeCatalog.f20)
+        let e = pressHyperKey(engine, KeyCodeCatalog.e)
+        #expect(e.actions == [.sendKey(keyCode: KeyCodeCatalog.rightArrow, kind: .keyDown, modifiers: .command)])
+        let passEngine = HyperEngine()
+        let config = makeDefaultConfig(navigation: false, passthrough: true)
+        _ = passEngine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 1), config: config)
+        let z = passEngine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f, kind: .keyDown, timestampMs: 2, modifierBits: Self.cgShift), config: config)
+        #expect(z.actions == [.sendKey(keyCode: KeyCodeCatalog.f, kind: .keyDown, modifiers: .hyperFour)])
+    }
+
+    @Test("Cursor の Hyper+Shift+C は ⌘⇧L")
+    func cursorChatWithShift() {
+        let engine = HyperEngine()
+        _ = pressHyperKey(engine, KeyCodeCatalog.f20)
+        let d = pressHyperKey(engine, KeyCodeCatalog.c, bits: Self.cgShift, bundle: KeyCodeCatalog.cursorBundleID)
+        #expect(d.actions == [.sendKey(keyCode: KeyCodeCatalog.l, kind: .keyDown, modifiers: [.command, .shift])])
+    }
 }

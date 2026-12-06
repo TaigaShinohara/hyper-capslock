@@ -57,7 +57,7 @@ Windows の `Hyper+1` / `Hyper+2` / `Hyper+3` は、タスクバーの左から�
 | `Hyper+B` / `F` | 第2弾。単語ごと。最初は無効。 |
 | `Hyper+ピリオド` | macOS の安全ルールを有効にすると、何も送らない。 |
 
-第2弾の移動では選択範囲を広げる Shift を付けずに移動キーを送る。
+第2弾の移動は、押している Command／Shift／Control／Option を引き継いで送る。割り当て済みの修飾とは和集合で合成する。例: `Hyper+Shift+L` は `Shift+→`、`Hyper+Shift+A` は `Command+Shift+←`、`Hyper+Shift+B` は `Option+Shift+←`。押している間に Shift を離しても、同じキーのリピートと解放は押した時点の修飾のまま。ネイティブ版だけの動作。実機での入力は未確認。
 
 ## OS で違うところ
 
