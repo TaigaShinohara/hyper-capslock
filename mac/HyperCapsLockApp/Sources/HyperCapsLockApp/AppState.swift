@@ -170,8 +170,17 @@ final class AppState {
         wireCallbacks()
         observeSystemLifecycle()
         observeEscapeTest()
+        // 起動時点で復元記録が残っていれば、前回は正常に終了できていない（SIGKILL・クラッシュ・電源断など）。
+        let hadPendingRestoration = hidutilService.hasPendingRestoration
         stop()
         refreshSetup()
+        if hadPendingRestoration, !hidutilService.hasPendingRestoration {
+            setIssue(
+                id: "recovered-restore",
+                title: "前回の終了で戻せなかった CapsLock の割り当てを復元しました",
+                detail: "前回は正常に終了できなかったようです。キー割り当ては元に戻っています。"
+            )
+        }
 
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkRuntime() }
@@ -287,6 +296,7 @@ final class AppState {
 
     private func start(reuseVerifiedSelection: Bool) {
         guard !runtimeStatus.isOperational else { return }
+        clearIssue("recovered-restore")
         stop()
         if case .restorationFailed = runtimeStatus { return }
         refreshSetup()

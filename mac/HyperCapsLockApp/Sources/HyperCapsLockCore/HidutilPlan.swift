@@ -69,6 +69,12 @@ public enum HidMappingOwnership {
     }
 }
 
+public enum HidRecoveryOutcome: Equatable, Sendable {
+    case nothingPending
+    case restored
+    case ownedByAnotherProcess
+}
+
 public enum HidMappingError: Error, LocalizedError, Equatable {
     case keyboardUnavailable
     case unreadableMappings
@@ -217,6 +223,23 @@ public final class HidutilPlan {
         }
         try restoreLocked()
         ownership = nil
+    }
+
+    /// 前回の異常終了（SIGKILL・クラッシュなど）で残った復元記録だけを戻す。
+    /// 別プロセスが所有権を持つ間は何も書き込まない。
+    public func recoverAbandoned() throws -> HidRecoveryOutcome {
+        guard ownership == nil else { throw HidMappingError.mappingInUse }
+        guard hasPendingRestoration else { return .nothingPending }
+        guard let lease = try journalStore.acquireOwnership() else { return .ownedByAnotherProcess }
+        ownership = lease
+        do {
+            try restoreLocked()
+        } catch {
+            ownership = nil
+            throw error
+        }
+        ownership = nil
+        return .restored
     }
 
     private func restoreLocked() throws {

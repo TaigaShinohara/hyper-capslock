@@ -197,6 +197,73 @@ struct HidutilPlanTests {
         #expect(!second.hasPendingRestoration)
     }
 
+    @Test("Abandoned journal after SIGKILL is recovered by a fresh process, once")
+    func recoversAbandonedJournal() throws {
+        let store = FakeMappingStore([selected: [original]])
+        let journal = FakeJournalStore()
+        let boot = UUID()
+        func instance() -> HidutilPlan {
+            HidutilPlan(store: store, journalStore: journal, bootSession: { boot })
+        }
+        #expect(try instance().recoverAbandoned() == .nothingPending)
+        var crashed: HidutilPlan? = instance()
+        try crashed?.apply(deviceID: selected, reservedUsage: f19)
+        let relaunched = instance()
+        #expect(try relaunched.recoverAbandoned() == .ownedByAnotherProcess)
+        #expect(store.writes == [selected])
+        crashed = nil // process died: the flock is released with the descriptor
+        #expect(try relaunched.recoverAbandoned() == .restored)
+        #expect(store.entries[selected] == [original])
+        #expect(try relaunched.recoverAbandoned() == .nothingPending)
+        #expect(store.writes == [selected, selected])
+    }
+
+    @Test("--restore-only reports each outcome with its exit code and keeps a journal it cannot clear")
+    func restoreOnlyCommand() throws {
+        let store = FakeMappingStore([selected: [original]])
+        let journal = FakeJournalStore()
+        let boot = UUID()
+        func instance() -> HidutilPlan {
+            HidutilPlan(store: store, journalStore: journal, bootSession: { boot })
+        }
+        var lines: [String] = []
+        #expect(RestoreOnlyCommand.run(plan: instance()) { lines.append($0) } == 0)
+
+        var running: HidutilPlan? = instance()
+        try running?.apply(deviceID: selected, reservedUsage: f19)
+        #expect(RestoreOnlyCommand.run(plan: instance()) { lines.append($0) } == 2)
+        #expect(store.writes == [selected])
+
+        store.ignoreWrites = true
+        running = nil // the app died without restoring
+        let failing = instance()
+        #expect(RestoreOnlyCommand.run(plan: failing) { lines.append($0) } == 1)
+        #expect(failing.hasPendingRestoration)
+
+        store.ignoreWrites = false
+        #expect(RestoreOnlyCommand.run(plan: instance()) { lines.append($0) } == 0)
+        #expect(store.entries[selected] == [original])
+        #expect(lines.count == 4)
+    }
+
+    @Test("A failed restore on termination keeps the journal so the next launch retries")
+    func failedTerminationRestoreIsRetriedOnNextLaunch() throws {
+        let store = FakeMappingStore([selected: [original]])
+        let journal = FakeJournalStore()
+        let boot = UUID()
+        var first: HidutilPlan? = HidutilPlan(store: store, journalStore: journal, bootSession: { boot })
+        try first?.apply(deviceID: selected, reservedUsage: f19)
+        store.ignoreWrites = true
+        #expect(throws: HidMappingError.writeUnverified) { try first?.restore() }
+        first = nil // exit with the journal kept
+        store.ignoreWrites = false
+        let next = HidutilPlan(store: store, journalStore: journal, bootSession: { boot })
+        #expect(next.hasPendingRestoration)
+        try next.restore()
+        #expect(store.entries[selected] == [original])
+        #expect(!next.hasPendingRestoration)
+    }
+
     private struct Fixture {
         let store: FakeMappingStore
         let journal: FakeJournalStore

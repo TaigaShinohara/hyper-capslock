@@ -52,6 +52,14 @@ final class HidutilService {
         try plan.restore()
     }
 
+    /// `--restore-only` 用。アプリ本体を起動せず、残った割り当てだけを戻す。
+    static func runRestoreOnly() -> Int32 {
+        let service = HidutilService()
+        return RestoreOnlyCommand.run(plan: service.plan) { message in
+            FileHandle.standardOutput.write(Data((message + "\n").utf8))
+        }
+    }
+
     func legacyMappingNeedsAttention() throws -> Bool {
         try plan.legacyMappingNeedsAttention(wasActive: defaults.bool(forKey: Self.legacyActiveKey))
     }
