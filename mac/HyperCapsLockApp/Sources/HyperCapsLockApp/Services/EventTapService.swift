@@ -15,9 +15,76 @@ final class EventTapService: @unchecked Sendable {
     private var configSnapshot = HyperConfig()
     private var frontmostBundleIDSnapshot: String?
 
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    /// タップの生成・有効化の実体。実機のタップなしでスレッド動作を検証できるよう差し替え可能にしている。
+    struct TapBackend: @unchecked Sendable {
+        var create: (_ refcon: UnsafeMutableRawPointer) -> CFMachPort?
+        var enable: (CFMachPort, Bool) -> Void
+        var isEnabled: (CFMachPort) -> Bool
+
+        static let system = TapBackend(
+            create: { refcon in
+                let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+                return CGEvent.tapCreate(
+                    tap: .cgSessionEventTap,
+                    place: .headInsertEventTap,
+                    options: .defaultTap,
+                    eventsOfInterest: CGEventMask(mask),
+                    callback: { _, type, event, refcon in
+                        guard let refcon else { return Unmanaged.passUnretained(event) }
+                        let service = Unmanaged<EventTapService>.fromOpaque(refcon).takeUnretainedValue()
+                        return service.handleCGEvent(type: type, event: event)
+                    },
+                    userInfo: refcon
+                )
+            },
+            enable: { CGEvent.tapEnable(tap: $0, enable: $1) },
+            isEnabled: { CGEvent.tapIsEnabled(tap: $0) }
+        )
+    }
+
+    /// タップ専用スレッドと、その RunLoop を止めるための橋渡し。
+    private final class TapThread: @unchecked Sendable {
+        private let guardLock = NSLock()
+        private var runLoop: CFRunLoop?
+        let tap: CFMachPort
+        let ready = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        var thread: Thread?
+
+        init(tap: CFMachPort) { self.tap = tap }
+
+        func publish(_ loop: CFRunLoop) {
+            guardLock.lock()
+            runLoop = loop
+            guardLock.unlock()
+        }
+
+        func stopRunLoop() {
+            guardLock.lock()
+            let loop = runLoop
+            guardLock.unlock()
+            if let loop { CFRunLoopStop(loop) }
+        }
+    }
+
+    private struct TapRuntime {
+        let tap: CFMachPort
+        let tapThread: TapThread
+    }
+
+    private let backend: TapBackend
+    private let requiresAccessibility: Bool
+    /// `runtime` の読み書き専用。コールバックからは短時間だけ取り、待機中は保持しない。
+    private let stateLock = NSLock()
+    private var runtime: TapRuntime?
+    /// `start()` / `stop()` を直列化する。スレッドの起動・終了待ちの間は保持するが、コールバックは取らない。
+    private let lifecycleLock = NSLock()
     private let eventSource = CGEventSource(stateID: .hidSystemState)
+
+    init(backend: TapBackend = .system, requiresAccessibility: Bool = true) {
+        self.backend = backend
+        self.requiresAccessibility = requiresAccessibility
+    }
 
     var onTriggerPressStarted: (@Sendable () -> Void)?
     var onDecisionFeedback: (@Sendable (Bool, HyperFeedbackEvent?) -> Void)?
@@ -58,62 +125,92 @@ final class EventTapService: @unchecked Sendable {
         return escapeTestTag
     }
 
-    var isListening: Bool {
-        guard let eventTap else { return false }
-        return CFMachPortIsValid(eventTap) && CGEvent.tapIsEnabled(tap: eventTap)
+    private var currentRuntime: TapRuntime? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return runtime
     }
 
+    var isListening: Bool {
+        guard let tap = currentRuntime?.tap else { return false }
+        return CFMachPortIsValid(tap) && backend.isEnabled(tap)
+    }
+
+    /// テスト用: 現在のタップ専用スレッド。
+    var tapThreadForTesting: Thread? { currentRuntime?.tapThread.thread }
+
+    /// タップを専用スレッドの RunLoop に載せて開始する。メインスレッドの負荷とは無関係にキーを処理する。
+    /// 呼び出し側（メイン）が待つのは、スレッドが RunLoop に入るまでの一瞬だけ。
     @discardableResult
     func start() -> Bool {
-        guard eventTap == nil else { return true }
-        guard Self.isAccessibilityTrusted(prompt: false) else { return false }
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        guard currentRuntime == nil else { return true }
+        guard !requiresAccessibility || Self.isAccessibilityTrusted(prompt: false) else { return false }
 
-        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = backend.create(refcon) else { return false }
 
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: CGEventMask(mask),
-            callback: { _, type, event, refcon in
-                guard let refcon else {
-                    return Unmanaged.passUnretained(event)
-                }
-                let service = Unmanaged<EventTapService>.fromOpaque(refcon).takeUnretainedValue()
-                return service.handleCGEvent(type: type, event: event)
-            },
-            userInfo: refcon
-        ) else {
+        let tapThread = TapThread(tap: tap)
+        let backend = self.backend
+        let thread = Thread {
+            let loop = CFRunLoopGetCurrent()!
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tapThread.tap, 0)
+            CFRunLoopAddSource(loop, source, .commonModes)
+            tapThread.publish(loop)
+            // 有効化と起動完了の通知は RunLoop が回り始めてから行う。
+            // これで「ready 後なのに CFRunLoopStop が空振りする」状態を作らない。
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) {
+                backend.enable(tapThread.tap, true)
+                tapThread.ready.signal()
+            }
+            // stop() が CFRunLoopStop するまで、このスレッドだけでタップのコールバックを処理する。
+            CFRunLoopRun()
+            CFRunLoopRemoveSource(loop, source, .commonModes)
+            tapThread.finished.signal()
+        }
+        thread.name = "HyperCapsLock.EventTap"
+        thread.qualityOfService = .userInteractive
+        tapThread.thread = thread
+        thread.start()
+
+        guard tapThread.ready.wait(timeout: .now() + 2) == .success else {
+            backend.enable(tap, false)
+            CFMachPortInvalidate(tap)
+            tapThread.stopRunLoop()
             return false
         }
 
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-
-        eventTap = tap
-        runLoopSource = source
+        stateLock.lock()
+        runtime = TapRuntime(tap: tap, tapThread: tapThread)
+        stateLock.unlock()
         return true
     }
 
     func stop() {
+        lifecycleLock.lock()
+        stateLock.lock()
+        let current = runtime
+        runtime = nil
+        stateLock.unlock()
+
+        // 1. 先にタップを止める（以降、新しいキーはコールバックに来ない）。
+        // 2. 専用スレッドの RunLoop を止め、実行中のコールバックが終わるまで待つ。
+        // 3. その後でエンジンを初期化して押下中の状態を解放する。
+        if let current {
+            backend.enable(current.tap, false)
+            current.tapThread.stopRunLoop()
+            _ = current.tapThread.finished.wait(timeout: .now() + 2)
+            CFMachPortInvalidate(current.tap)
+        }
+        lifecycleLock.unlock()
+
         lock.lock()
         let flushActions = engine.reset()
         lock.unlock()
 
         if !flushActions.isEmpty {
             executeActions(flushActions)
-        }
-
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            runLoopSource = nil
-        }
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-            eventTap = nil
         }
     }
 
@@ -129,8 +226,9 @@ final class EventTapService: @unchecked Sendable {
             lock.unlock()
             executeActions(releases)
             onDecisionFeedback?(false, nil)
-            if let tap = eventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
+            // タップ専用スレッド上で再有効化する。stop() 済み（runtime なし）なら何もしない。
+            if let tap = currentRuntime?.tap {
+                backend.enable(tap, true)
             }
             return Unmanaged.passUnretained(event)
         }

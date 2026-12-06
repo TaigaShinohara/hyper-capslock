@@ -117,7 +117,11 @@ public enum HidMappingError: Error, LocalizedError, Equatable {
 }
 
 /// Per-service read/modify/write with a journal saved before requesting a change.
-public final class HidutilPlan {
+///
+/// `ownership` is guarded by `ownershipLock` so `validateActiveMapping()` may run off the main
+/// thread while apply/restore run elsewhere. Journal writes are atomic, so a concurrent read sees
+/// either the old or the new journal; callers discard results that raced with a state change.
+public final class HidutilPlan: @unchecked Sendable {
     public static let capsLockToF18Entry = HidKeyMappingEntry(
         src: KeyCodeCatalog.hidCapsLock,
         dst: KeyCodeCatalog.hidF18
@@ -125,7 +129,20 @@ public final class HidutilPlan {
 
     private let store: any HidMappingStore
     private let journalStore: any HidMappingJournalStore
-    private var ownership: FileHandle?
+    private let ownershipLock = NSLock()
+    private var ownershipStorage: FileHandle?
+    private var ownership: FileHandle? {
+        get {
+            ownershipLock.lock()
+            defer { ownershipLock.unlock() }
+            return ownershipStorage
+        }
+        set {
+            ownershipLock.lock()
+            ownershipStorage = newValue
+            ownershipLock.unlock()
+        }
+    }
     private let bootSession: () throws -> UUID
 
     public init(
