@@ -1,0 +1,43 @@
+name: macOS tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-tests-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    # macos-15 の Swift 6.1.2 は MainControlView.swift の IRGen でコンパイラがクラッシュした（現在は回避済み）。
+    # 開発環境（Swift 6.4）に近い macos-26 を使う。
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Cache SwiftPM build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: mac/HyperCapsLockApp/.build
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/HyperCapsLockApp/Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/HyperCapsLockApp/Package.swift') }}-
+      - name: Show toolchain
+        run: swift --version
+      - name: Build the app
+        working-directory: mac/HyperCapsLockApp
+        run: swift build
+      # テストはイベントタップやアクセシビリティ許可を実際には使わない
+      # （実機の許可が必要な処理は対象外）ので、CI でもそのまま全件を実行する。
+      - name: Test the app
+        working-directory: mac/HyperCapsLockApp
+        run: swift test
+      - name: Test the CLI
+        run: python3 -m unittest discover -s tests -v
