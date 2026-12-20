@@ -129,14 +129,28 @@ final class AppDiscoveryService {
         }
     }
 
+    private var iconCache: [String: NSImage] = [:]
+
+    func clearIconCache() {
+        iconCache.removeAll(keepingCapacity: true)
+    }
+
     func icon(for target: AppTarget) -> NSImage {
-        if FileManager.default.fileExists(atPath: target.path) {
-            return NSWorkspace.shared.icon(forFile: target.path)
+        let key = "\(target.bundleIdentifier)|\(target.path)"
+        if let cached = iconCache[key] {
+            return cached
         }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleIdentifier) {
-            return NSWorkspace.shared.icon(forFile: url.path)
+        let resolved: NSImage
+        if !target.path.isEmpty, FileManager.default.fileExists(atPath: target.path) {
+            resolved = NSWorkspace.shared.icon(forFile: target.path)
+        } else if !target.bundleIdentifier.isEmpty,
+                  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleIdentifier) {
+            resolved = NSWorkspace.shared.icon(forFile: url.path)
+        } else {
+            resolved = NSWorkspace.shared.icon(for: .applicationBundle)
         }
-        return NSWorkspace.shared.icon(for: .applicationBundle)
+        iconCache[key] = resolved
+        return resolved
     }
 
     private func firstMatch(bundleIDs: [String], in apps: [AppTarget]) -> AppTarget? {

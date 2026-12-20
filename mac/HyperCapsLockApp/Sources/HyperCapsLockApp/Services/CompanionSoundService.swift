@@ -12,7 +12,7 @@ final class CompanionSoundService: @unchecked Sendable {
     private let sampleRate: Double = 44_100
     private let format: AVAudioFormat
 
-    private var engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
     private var players: [AVAudioPlayerNode] = []
     private var buffers: [AVAudioPCMBuffer] = []
     private var nextPlayerIndex = 0
@@ -23,16 +23,15 @@ final class CompanionSoundService: @unchecked Sendable {
 
     init() {
         self.format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
-        queue.async { [weak self] in
-            self?.prepareBuffers()
-        }
     }
 
     func setEnabled(_ enabled: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
             self.isEnabled = enabled
-            if !enabled {
+            if enabled {
+                self.prepareBuffers()
+            } else {
                 self.stopEngine()
             }
         }
@@ -143,30 +142,33 @@ final class CompanionSoundService: @unchecked Sendable {
         return buffer
     }
 
-    private func configureGraphIfNeeded() {
-        guard !isGraphConfigured else { return }
+    private func configureGraphIfNeeded() -> AVAudioEngine {
+        if let engine, isGraphConfigured { return engine }
+        let audioEngine = engine ?? AVAudioEngine()
+        engine = audioEngine
         players = (0..<3).map { _ in AVAudioPlayerNode() }
         for player in players {
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
+            audioEngine.attach(player)
+            audioEngine.connect(player, to: audioEngine.mainMixerNode, format: format)
         }
         isGraphConfigured = true
+        return audioEngine
     }
 
     private func ensureEngineRunning() -> Bool {
-        configureGraphIfNeeded()
-        if engine.isRunning {
+        let audioEngine = configureGraphIfNeeded()
+        if audioEngine.isRunning {
             return true
         }
         do {
-            try engine.start()
+            try audioEngine.start()
             return true
         } catch {
             // オーディオ出力先切り替え等で失敗した場合はグラフを組み直す
             resetEngineGraph()
-            configureGraphIfNeeded()
+            let rebuiltEngine = configureGraphIfNeeded()
             do {
-                try engine.start()
+                try rebuiltEngine.start()
                 return true
             } catch {
                 return false
@@ -180,18 +182,20 @@ final class CompanionSoundService: @unchecked Sendable {
         for player in players where player.isPlaying {
             player.stop()
         }
-        if engine.isRunning {
+        if let engine, engine.isRunning {
             engine.stop()
         }
     }
 
     private func resetEngineGraph() {
         stopEngine()
-        for player in players {
-            engine.detach(player)
+        if let engine {
+            for player in players {
+                engine.detach(player)
+            }
         }
         players.removeAll()
-        engine = AVAudioEngine()
+        engine = nil
         isGraphConfigured = false
     }
 

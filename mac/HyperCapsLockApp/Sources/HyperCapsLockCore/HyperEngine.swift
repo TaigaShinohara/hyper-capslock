@@ -143,12 +143,15 @@ public final class HyperEngine: @unchecked Sendable {
         activeTriggerKeyCode != nil
     }
 
-    public init() {}
+    public init() {
+        activeInterceptedKeys.reserveCapacity(8)
+        passedDownKeys.reserveCapacity(8)
+    }
 
     public func reset() -> [HyperAction] {
         let releaseActions = flushPressedMappedKeys()
-        activeInterceptedKeys.removeAll()
-        passedDownKeys.removeAll()
+        activeInterceptedKeys.removeAll(keepingCapacity: true)
+        passedDownKeys.removeAll(keepingCapacity: true)
         activeTriggerKeyCode = nil
         triggerDownTimestampMs = 0
         hasPressedOtherKey = false
@@ -184,8 +187,12 @@ public final class HyperEngine: @unchecked Sendable {
         }
 
         // A fresh down starts a new physical press even if its previous up was missed.
-        activeInterceptedKeys.removeValue(forKey: input.keyCode)
-        let isFunctionKey = [KeyCodeCatalog.f18, KeyCodeCatalog.f19, KeyCodeCatalog.f20].contains(input.keyCode)
+        if !activeInterceptedKeys.isEmpty {
+            activeInterceptedKeys.removeValue(forKey: input.keyCode)
+        }
+        let isFunctionKey = input.keyCode == KeyCodeCatalog.f18
+            || input.keyCode == KeyCodeCatalog.f19
+            || input.keyCode == KeyCodeCatalog.f20
         if !isHolding || input.isAutorepeat || isFunctionKey {
             if isHolding { hasPressedOtherKey = true }
             passedDownKeys.insert(input.keyCode)

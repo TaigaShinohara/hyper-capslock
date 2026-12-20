@@ -64,3 +64,26 @@ func externalAppValidation() throws {
     try files.removeItem(at: editorURL)
     #expect(service.target(at: editorURL) == nil)
 }
+
+@MainActor
+@Test("アプリアイコンはキャッシュされ、クリア後に再取得される")
+func appIconsAreCachedUntilCleared() {
+    let service = AppDiscoveryService()
+    let target = AppTarget(name: "TestApp", bundleIdentifier: "example.missing.icon", path: "/nonexistent/TestApp.app")
+    let first = service.icon(for: target)
+    let second = service.icon(for: target)
+    #expect(first === second)
+    service.clearIconCache()
+    let afterClear = service.icon(for: target)
+    #expect(afterClear.size.width > 0)
+}
+
+@Test("状態に応じた監視タイマー間隔が省電力に調整される")
+func runtimeCheckIntervalAdaptsToStatus() {
+    #expect(AppState.runtimeCheckInterval(for: .waitingForPermission) == 1.0)
+    #expect(AppState.runtimeCheckInterval(for: .running) == 2.0)
+    #expect(AppState.runtimeCheckInterval(for: .waitingForInput) == 2.0)
+    #expect(AppState.runtimeCheckInterval(for: .stopped) == 5.0)
+    #expect(AppState.runtimeCheckInterval(for: .blocked("reason")) == 5.0)
+    #expect(AppState.runtimeCheckInterval(for: .restorationFailed("reason")) == 5.0)
+}

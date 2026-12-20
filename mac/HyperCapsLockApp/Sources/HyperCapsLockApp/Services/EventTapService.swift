@@ -248,19 +248,17 @@ final class EventTapService: @unchecked Sendable {
         let eventTimeMs = Int64(event.timestamp / 1_000_000)
 
         lock.lock()
-        let config = configSnapshot
-        let frontBundleID = frontmostBundleIDSnapshot
+        let wasHolding = engine.isHolding
         let input = HyperKeyInput(
             keyCode: keyCode,
             kind: kind,
             isAutorepeat: isAutorepeat,
             timestampMs: eventTimeMs,
-            frontmostBundleIdentifier: frontBundleID,
+            frontmostBundleIdentifier: wasHolding ? frontmostBundleIDSnapshot : nil,
             modifierBits: event.flags.rawValue
         )
-        let wasHolding = engine.isHolding
-        let decision = engine.handle(input, config: config)
-        let shouldPlayTriggerSound = config.companionSoundEnabled && !wasHolding && engine.isHolding
+        let decision = engine.handle(input, config: configSnapshot)
+        let shouldPlayTriggerSound = configSnapshot.companionSoundEnabled && !wasHolding && engine.isHolding
         let outputTag = decision.feedback?.isEscTap == true ? escapeTestTag : Self.syntheticEventTag
         lock.unlock()
 

@@ -14,66 +14,48 @@ enum SystemModifierInspector {
     }
 
     private static func readActiveKeyboardModifierSnapshots(keyboardID: UInt64) throws -> [KeyboardModifierDeviceSnapshot] {
-        var iterator: io_iterator_t = 0
-        let status = IOServiceGetMatchingServices(
-            kIOMainPortDefault,
-            IOServiceMatching("IOHIDEventService"),
-            &iterator
-        )
-        guard status == KERN_SUCCESS else { throw InspectionUnavailable() }
-        defer { IOObjectRelease(iterator) }
-
-        var snapshots: [KeyboardModifierDeviceSnapshot] = []
-        var service = IOIteratorNext(iterator)
-        var foundKeyboard = false
-
-        while service != 0 {
-            defer {
-                IOObjectRelease(service)
-                service = IOIteratorNext(iterator)
-            }
-
-            var registryID: UInt64 = 0
-            guard IORegistryEntryGetRegistryEntryID(service, &registryID) == KERN_SUCCESS, registryID == keyboardID else {
-                continue
-            }
-
-            foundKeyboard = true
-            guard let rawProperties = IORegistryEntryCreateCFProperty(
-                service,
-                "HIDEventServiceProperties" as CFString,
-                kCFAllocatorDefault,
-                0
-            )?.takeRetainedValue() else { continue }
-            guard let properties = rawProperties as? [String: Any] else { throw InspectionUnavailable() }
-            guard let rawMapping = properties["HIDKeyboardModifierMappingPairs"] else { continue }
-            guard let rawPairs = rawMapping as? [[String: Any]] else { throw InspectionUnavailable() }
-
-            var entries: [HidKeyMappingEntry] = []
-            for pair in rawPairs {
-                guard
-                    let srcNum = pair["HIDKeyboardModifierMappingSrc"] as? NSNumber,
-                    let dstNum = pair["HIDKeyboardModifierMappingDst"] as? NSNumber
-                else {
-                    throw InspectionUnavailable()
-                }
-                entries.append(HidKeyMappingEntry(src: srcNum.uint64Value, dst: dstNum.uint64Value))
-            }
-
-            guard !entries.isEmpty else { continue }
-
-            let productName = IORegistryEntrySearchCFProperty(
-                service,
-                kIOServicePlane,
-                "Product" as CFString,
-                kCFAllocatorDefault,
-                IOOptionBits(kIORegistryIterateParents | kIORegistryIterateRecursively)
-            ) as? String ?? "キーボード"
-
-            snapshots.append(KeyboardModifierDeviceSnapshot(deviceName: productName, mappings: entries))
+        guard let matching = IORegistryEntryIDMatching(keyboardID) else {
+            throw InspectionUnavailable()
+        }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard service != 0 else { throw InspectionUnavailable() }
+        defer { IOObjectRelease(service) }
+        guard IOObjectConformsTo(service, "IOHIDEventService") != 0 else {
+            throw InspectionUnavailable()
         }
 
-        guard foundKeyboard else { throw InspectionUnavailable() }
-        return snapshots
+        guard let rawProperties = IORegistryEntryCreateCFProperty(
+            service,
+            "HIDEventServiceProperties" as CFString,
+            kCFAllocatorDefault,
+            0
+        )?.takeRetainedValue() else { return [] }
+        guard let properties = rawProperties as? [String: Any] else { throw InspectionUnavailable() }
+        guard let rawMapping = properties["HIDKeyboardModifierMappingPairs"] else { return [] }
+        guard let rawPairs = rawMapping as? [[String: Any]] else { throw InspectionUnavailable() }
+
+        var entries: [HidKeyMappingEntry] = []
+        entries.reserveCapacity(rawPairs.count)
+        for pair in rawPairs {
+            guard
+                let srcNum = pair["HIDKeyboardModifierMappingSrc"] as? NSNumber,
+                let dstNum = pair["HIDKeyboardModifierMappingDst"] as? NSNumber
+            else {
+                throw InspectionUnavailable()
+            }
+            entries.append(HidKeyMappingEntry(src: srcNum.uint64Value, dst: dstNum.uint64Value))
+        }
+
+        guard !entries.isEmpty else { return [] }
+
+        let productName = IORegistryEntrySearchCFProperty(
+            service,
+            kIOServicePlane,
+            "Product" as CFString,
+            kCFAllocatorDefault,
+            IOOptionBits(kIORegistryIterateParents | kIORegistryIterateRecursively)
+        ) as? String ?? "キーボード"
+
+        return [KeyboardModifierDeviceSnapshot(deviceName: productName, mappings: entries)]
     }
 }

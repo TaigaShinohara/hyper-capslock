@@ -79,6 +79,7 @@ final class AppState {
 
     var config: HyperConfig {
         didSet {
+            guard config != oldValue else { return }
             saveConfig()
             syncEventTapConfig()
             if config.companionSoundEnabled != oldValue.companionSoundEnabled {
@@ -96,7 +97,13 @@ final class AppState {
     private(set) var voiceOverEnabled = false
     var voiceOverUsesOtherModifier = false
     static let voiceOverWarning = "Caps Lock を変換すると、VoiceOver の修飾キーとして使えなくなります。Caps Lock を読み上げ操作に使う方は JIS 英数を選ぶか、変換を停止したままにしてください。"
-    private(set) var runtimeStatus: HyperRuntimeStatus = .stopped
+    private(set) var runtimeStatus: HyperRuntimeStatus = .stopped {
+        didSet {
+            if runtimeStatus != oldValue, started {
+                reschedulePermissionTimerIfNeeded()
+            }
+        }
+    }
     private(set) var systemPauseReason: SystemPauseReason?
     var runtimeTitle: String {
         if runtimeStatus == .stopped, let systemPauseReason { return systemPauseReason.rawValue }
@@ -141,6 +148,8 @@ final class AppState {
     private let appDiscovery = AppDiscoveryService()
     private let companionSoundService = CompanionSoundService()
     private var permissionTimer: Timer?
+    private var permissionTimerInterval: TimeInterval = 0
+    private var operationalCheckTicks = 0
     private var workspaceObservers: [NSObjectProtocol] = []
     private var localKeyMonitor: Any?
     private var escapeTestTag: Int64?
@@ -199,9 +208,7 @@ final class AppState {
             )
         }
 
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkRuntime() }
-        }
+        reschedulePermissionTimerIfNeeded()
     }
 
     func requestAccessibilityPermission() {
@@ -450,6 +457,7 @@ final class AppState {
         let saved = [config.slot1App, config.slot2App, config.slot3App, starterTrialTarget]
         let discovery = appDiscovery
         let apps = await appScanner.run { discovery.discoverInstalledApps(including: saved) }
+        appDiscovery.clearIconCache()
         // 走査中に手動で追加されたアプリ（chooseApplication）は残す。
         let manual = installedApps.filter { current in
             !apps.contains { $0.bundleIdentifier == current.bundleIdentifier }
@@ -502,6 +510,7 @@ final class AppState {
     func finishTermination() {
         permissionTimer?.invalidate()
         permissionTimer = nil
+        permissionTimerInterval = 0
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         for observer in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -510,7 +519,31 @@ final class AppState {
 
     // MARK: - Runtime checks
 
-    private func checkRuntime() {
+    nonisolated static func runtimeCheckInterval(for status: HyperRuntimeStatus) -> TimeInterval {
+        switch status {
+        case .waitingForPermission:
+            return 1.0
+        case .waitingForInput, .running:
+            return 2.0
+        case .stopped, .blocked, .restorationFailed:
+            return 5.0
+        }
+    }
+
+    private func reschedulePermissionTimerIfNeeded() {
+        let desired = Self.runtimeCheckInterval(for: runtimeStatus)
+        guard permissionTimer == nil || permissionTimerInterval != desired else { return }
+        permissionTimer?.invalidate()
+        permissionTimerInterval = desired
+        operationalCheckTicks = 0
+        let timer = Timer.scheduledTimer(withTimeInterval: desired, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkRuntime(fromTimer: true) }
+        }
+        timer.tolerance = desired * 0.2
+        permissionTimer = timer
+    }
+
+    private func checkRuntime(fromTimer: Bool = false) {
         voiceOverEnabled = readVoiceOverStatus()
         if !voiceOverEnabled { voiceOverUsesOtherModifier = false }
         isAccessibilityTrusted = EventTapService.isAccessibilityTrusted()
@@ -528,6 +561,10 @@ final class AppState {
             return
         }
         if config.triggerMode.usesCapsLock, let selectedKeyboardID {
+            if fromTimer {
+                operationalCheckTicks += 1
+                guard operationalCheckTicks % 3 == 0 else { return }
+            }
             probeCapsLockMapping(keyboardID: selectedKeyboardID)
         }
     }

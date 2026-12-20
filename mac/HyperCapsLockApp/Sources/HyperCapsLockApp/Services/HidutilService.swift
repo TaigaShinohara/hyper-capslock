@@ -76,7 +76,17 @@ final class HidutilService {
         try plan.legacyMappingNeedsAttention(wasActive: defaults.bool(forKey: Self.legacyActiveKey))
     }
 
+    private nonisolated static let bootSessionLock = NSLock()
+    private nonisolated(unsafe) static var cachedBootSession: UUID?
+
     private nonisolated static func readBootSession() throws -> UUID {
+        bootSessionLock.lock()
+        if let cached = cachedBootSession {
+            bootSessionLock.unlock()
+            return cached
+        }
+        bootSessionLock.unlock()
+
         var length = 37
         var bytes = [UInt8](repeating: 0, count: length)
         let result = bytes.withUnsafeMutableBytes { buffer in
@@ -86,6 +96,9 @@ final class HidutilService {
               let id = UUID(uuidString: String(decoding: bytes.dropLast(), as: UTF8.self)) else {
             throw HidMappingError.bootSessionUnavailable
         }
+        bootSessionLock.lock()
+        cachedBootSession = id
+        bootSessionLock.unlock()
         return id
     }
 }
@@ -191,6 +204,13 @@ private final class SystemHidMappingStore: HidMappingStore {
 
 private struct FileHidMappingJournalStore: HidMappingJournalStore {
     private let fileManager = FileManager.default
+    private let cachedFileURL: URL?
+
+    init() {
+        cachedFileURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("HyperCapsLock", isDirectory: true)
+            .appendingPathComponent("caps-lock-mapping-v1.json")
+    }
 
     func acquireOwnership() throws -> FileHandle? {
         let folder = try fileURL().deletingLastPathComponent()
@@ -233,10 +253,9 @@ private struct FileHidMappingJournalStore: HidMappingJournalStore {
     }
 
     private func fileURL() throws -> URL {
-        guard let root = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+        guard let url = cachedFileURL else {
             throw HidMappingError.journalUnavailable
         }
-        return root.appendingPathComponent("HyperCapsLock", isDirectory: true)
-            .appendingPathComponent("caps-lock-mapping-v1.json")
+        return url
     }
 }
