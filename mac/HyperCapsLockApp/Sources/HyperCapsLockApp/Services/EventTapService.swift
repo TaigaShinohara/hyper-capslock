@@ -3,6 +3,8 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 import HyperCapsLockCore
+import IOKit
+import IOKit.hidsystem
 
 /// CGEventTap を用いて低レベルでキー入力を受け取り、HyperEngine の判定結果を実行するサービス。
 final class EventTapService: @unchecked Sendable {
@@ -88,7 +90,7 @@ final class EventTapService: @unchecked Sendable {
 
     var onTriggerPressStarted: (@Sendable () -> Void)?
     var onDecisionFeedback: (@Sendable (Bool, HyperFeedbackEvent?) -> Void)?
-    var onActivateApp: (@Sendable (AppTarget, Bool) -> Void)?
+    var onActivateApp: (@Sendable (AppTarget, Bool, Bool) -> Void)?
     var onSnapWindow: (@Sendable (WindowSnapSide) -> Void)?
 
     /// アクセシビリティ権限が付与されているか。
@@ -263,7 +265,12 @@ final class EventTapService: @unchecked Sendable {
         lock.unlock()
 
         if !decision.actions.isEmpty {
-            executeActions(decision.actions, outputTag: outputTag, fromSlotOne: keyCode == KeyCodeCatalog.num1)
+            executeActions(
+                decision.actions,
+                outputTag: outputTag,
+                fromSlotOne: keyCode == KeyCodeCatalog.num1,
+                fromChatShortcut: keyCode == KeyCodeCatalog.c
+            )
         }
 
         if shouldPlayTriggerSound { onTriggerPressStarted?() }
@@ -275,23 +282,44 @@ final class EventTapService: @unchecked Sendable {
         return decision.shouldConsume ? nil : Unmanaged.passUnretained(event)
     }
 
+    /// アプリ切り替え直後にチャットを開くための合成ショートカット送信。
+    func postShortcut(keyCode: Int, modifiers: HyperModifierFlags) {
+        postSyntheticKey(keyCode: keyCode, kind: .keyDown, modifiers: modifiers, outputTag: Self.syntheticEventTag)
+        postSyntheticKey(keyCode: keyCode, kind: .keyUp, modifiers: modifiers, outputTag: Self.syntheticEventTag)
+    }
+
     private func executeActions(
         _ actions: [HyperAction],
         outputTag: Int64 = EventTapService.syntheticEventTag,
-        fromSlotOne: Bool = false
+        fromSlotOne: Bool = false,
+        fromChatShortcut: Bool = false
     ) {
         for action in actions {
             switch action {
             case let .sendKey(keyCode, kind, modifiers):
                 postSyntheticKey(keyCode: keyCode, kind: kind, modifiers: modifiers, outputTag: outputTag)
             case let .activateApp(target):
-                onActivateApp?(target, fromSlotOne)
+                onActivateApp?(target, fromSlotOne, fromChatShortcut)
             case let .snapWindow(side):
                 onSnapWindow?(side)
+            case .toggleCapsLock:
+                toggleSystemCapsLock()
             case .blocked:
                 break
             }
         }
+    }
+
+    private func toggleSystemCapsLock() {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
+        guard service != 0 else { return }
+        defer { IOObjectRelease(service) }
+        var connect: io_connect_t = 0
+        guard IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &connect) == KERN_SUCCESS else { return }
+        defer { IOServiceClose(connect) }
+        var current = false
+        guard IOHIDGetModifierLockState(connect, Int32(kIOHIDCapsLockState), &current) == KERN_SUCCESS else { return }
+        _ = IOHIDSetModifierLockState(connect, Int32(kIOHIDCapsLockState), !current)
     }
 
     private func postSyntheticKey(

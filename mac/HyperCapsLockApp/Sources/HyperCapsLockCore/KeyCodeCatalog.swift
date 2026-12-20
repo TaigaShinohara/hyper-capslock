@@ -20,10 +20,15 @@ public enum KeyCodeCatalog {
     public static let t: Int = 17
     public static let q: Int = 12
     public static let w: Int = 13
+    public static let m: Int = 46
+    public static let z: Int = 6
+    public static let i: Int = 34
 
     public static let num1: Int = 18
     public static let num2: Int = 19
     public static let num3: Int = 20
+    public static let num4: Int = 21
+    public static let num5: Int = 23
 
     public static let h: Int = 4
     public static let j: Int = 38
@@ -56,9 +61,14 @@ public enum KeyCodeCatalog {
         case t: return "T"
         case q: return "Q"
         case w: return "W"
+        case m: return "M"
+        case z: return "Z"
+        case i: return "I"
         case num1: return "1"
         case num2: return "2"
         case num3: return "3"
+        case num4: return "4"
+        case num5: return "5"
         case h: return "H"
         case j: return "J"
         case k: return "K"

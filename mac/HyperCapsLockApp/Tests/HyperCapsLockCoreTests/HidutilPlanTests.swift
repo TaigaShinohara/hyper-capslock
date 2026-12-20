@@ -264,6 +264,20 @@ struct HidutilPlanTests {
         #expect(!next.hasPendingRestoration)
     }
 
+    @Test("Multi-keyboard apply maps all target keyboards and restores each independently")
+    func multiKeyboardApplyValidateAndRestore() throws {
+        let fixture = Fixture([selected: [original], other: [unrelated]])
+        try fixture.plan.apply(deviceIDs: [selected, other], reservedUsage: f19)
+        let owned = HidKeyMappingEntry(src: KeyCodeCatalog.hidCapsLock, dst: f19)
+        #expect(fixture.store.entries[selected] == [owned, original])
+        #expect(fixture.store.entries[other] == [owned, unrelated])
+        try fixture.plan.validateActiveMapping()
+        try fixture.plan.restore()
+        #expect(fixture.store.entries[selected] == [original])
+        #expect(fixture.store.entries[other] == [unrelated])
+        #expect(!fixture.plan.hasPendingRestoration)
+    }
+
     private struct Fixture {
         let store: FakeMappingStore
         let journal: FakeJournalStore

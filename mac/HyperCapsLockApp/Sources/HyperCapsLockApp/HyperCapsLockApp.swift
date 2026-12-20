@@ -24,7 +24,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         installTerminationSignalHandling()
         appState?.bootstrap()
-        showMainWindow()
+        if appState?.shouldShowWindowOnLaunch ?? true {
+            showMainWindow()
+        } else {
+            NSApp.setActivationPolicy(.accessory)
+            DispatchQueue.main.async {
+                for window in NSApp.windows where window.identifier?.rawValue == "main" || window.title == "Hyper CapsLock" {
+                    window.close()
+                }
+            }
+        }
     }
 
     /// SIGTERM / SIGINT / SIGHUP を、通常の終了経路（割り当ての復元 → 終了）に流す。
@@ -101,9 +110,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let closingIsMain = closingWindow.identifier?.rawValue == "main" || closingWindow.title == "Hyper CapsLock"
             if closingIsMain && !hasVisibleMain {
-                if let appState = self.appState, appState.config.onboardingStep != .completed {
-                    appState.restartTrialSetup()
-                }
                 NSApp.setActivationPolicy(.accessory)
             }
         }

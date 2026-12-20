@@ -69,6 +69,8 @@ public struct HyperModifierFlags: OptionSet, Sendable, Equatable, Hashable {
 public enum WindowSnapSide: String, Sendable, Equatable {
     case leftHalf
     case rightHalf
+    case maximize
+    case restore
 }
 
 /// HyperEngine が生成する出力アクション。
@@ -76,6 +78,7 @@ public enum HyperAction: Sendable, Equatable {
     case sendKey(keyCode: Int, kind: KeyEventKind, modifiers: HyperModifierFlags)
     case activateApp(AppTarget)
     case snapWindow(WindowSnapSide)
+    case toggleCapsLock
     case blocked(reason: String, inputKeyCode: Int)
 }
 
@@ -133,6 +136,7 @@ public final class HyperEngine: @unchecked Sendable {
     }
 
     private var activeTriggerKeyCode: Int?
+    private var shiftBypassTriggerKeyCode: Int?
     private var triggerDownTimestampMs: Int64 = 0
     private var hasPressedOtherKey: Bool = false
     private var activeInterceptedKeys: [Int: InterceptedKeyMode] = [:]
@@ -153,6 +157,7 @@ public final class HyperEngine: @unchecked Sendable {
         activeInterceptedKeys.removeAll(keepingCapacity: true)
         passedDownKeys.removeAll(keepingCapacity: true)
         activeTriggerKeyCode = nil
+        shiftBypassTriggerKeyCode = nil
         triggerDownTimestampMs = 0
         hasPressedOtherKey = false
         return releaseActions
@@ -168,9 +173,10 @@ public final class HyperEngine: @unchecked Sendable {
         }
 
         if input.kind == .keyUp {
-            passedDownKeys.remove(input.keyCode)
+            let wasPassedBeforeTrigger = passedDownKeys.remove(input.keyCode) != nil
             guard let mode = activeInterceptedKeys.removeValue(forKey: input.keyCode) else {
-                if isHolding { hasPressedOtherKey = true }
+                // 早打ちロールオーバーで、トリガー前から押されていたキーが離されただけでは Esc を潰さない。
+                if isHolding && !wasPassedBeforeTrigger { hasPressedOtherKey = true }
                 return HyperDecision(shouldConsume: false, isHoldingHyper: isHolding)
             }
             if case let .mappedKey(code, modifiers, _) = mode {
@@ -210,20 +216,57 @@ public final class HyperEngine: @unchecked Sendable {
     }
 
     private func handleTriggerEvent(_ input: HyperKeyInput, config: HyperConfig) -> HyperDecision {
+        let physical = HyperModifierFlags(physicalCGEventFlagBits: input.modifierBits)
         switch input.kind {
         case .keyDown:
             if input.isAutorepeat {
                 return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: isHolding)
             }
+            // Shift + トリガーで本来の機能（JIS 英数切り替え / CapsLock トグル）へ逃がす。
+            if activeTriggerKeyCode == nil, shiftBypassTriggerKeyCode == nil, physical == .shift {
+                shiftBypassTriggerKeyCode = input.keyCode
+                if input.keyCode == KeyCodeCatalog.jisEisuu {
+                    return HyperDecision(
+                        shouldConsume: true,
+                        actions: [.sendKey(keyCode: KeyCodeCatalog.jisEisuu, kind: .keyDown, modifiers: [])],
+                        isHoldingHyper: false,
+                        feedback: HyperFeedbackEvent(
+                            summary: "Shift+英数 → 英数入力",
+                            detail: "入力ソースを英数に切り替え"
+                        )
+                    )
+                } else {
+                    return HyperDecision(
+                        shouldConsume: true,
+                        actions: [.toggleCapsLock],
+                        isHoldingHyper: false,
+                        feedback: HyperFeedbackEvent(
+                            summary: "Shift+CapsLock → 大文字ロック切替",
+                            detail: "本来の CapsLock をトグル"
+                        )
+                    )
+                }
+            }
             if activeTriggerKeyCode == nil {
                 passedDownKeys.remove(input.keyCode)
                 activeTriggerKeyCode = input.keyCode
                 triggerDownTimestampMs = input.timestampMs
-                hasPressedOtherKey = !passedDownKeys.isEmpty
+                hasPressedOtherKey = false
             }
             return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: true)
 
         case .keyUp:
+            if shiftBypassTriggerKeyCode == input.keyCode {
+                shiftBypassTriggerKeyCode = nil
+                if input.keyCode == KeyCodeCatalog.jisEisuu {
+                    return HyperDecision(
+                        shouldConsume: true,
+                        actions: [.sendKey(keyCode: KeyCodeCatalog.jisEisuu, kind: .keyUp, modifiers: [])],
+                        isHoldingHyper: false
+                    )
+                }
+                return HyperDecision(shouldConsume: true, actions: [], isHoldingHyper: false)
+            }
             guard activeTriggerKeyCode == input.keyCode else {
                 // 別のトリガーキーがアクティブ、または非アクティブ状態での keyUp
                 return HyperDecision(shouldConsume: isHolding, actions: [], isHoldingHyper: isHolding)
@@ -289,12 +332,19 @@ public final class HyperEngine: @unchecked Sendable {
             return decision
         }
 
-        // 3. ウィンドウ左右分割
+        // 3. ウィンドウ配置（左右分割・最大化・復元）
         if config.windowSplitEnabled {
-            if input.keyCode == KeyCodeCatalog.q || input.keyCode == KeyCodeCatalog.w {
+            let snapSide: WindowSnapSide?
+            switch input.keyCode {
+            case KeyCodeCatalog.q: snapSide = .leftHalf
+            case KeyCodeCatalog.w: snapSide = .rightHalf
+            case KeyCodeCatalog.m: snapSide = .maximize
+            case KeyCodeCatalog.z: snapSide = .restore
+            default: snapSide = nil
+            }
+            if let snapSide {
                 activeInterceptedKeys[input.keyCode] = .consumedOnly
-                let side: WindowSnapSide = (input.keyCode == KeyCodeCatalog.q) ? .leftHalf : .rightHalf
-                return HyperDecision(shouldConsume: true, actions: [.snapWindow(side)], isHoldingHyper: true)
+                return HyperDecision(shouldConsume: true, actions: [.snapWindow(snapSide)], isHoldingHyper: true)
             }
         }
 
@@ -354,15 +404,30 @@ public final class HyperEngine: @unchecked Sendable {
                         isSuccess: true
                     )
                 )
+            } else if frontID == KeyCodeCatalog.vsCodeBundleID {
+                let outModifiers = HyperModifierFlags([.command, .control]).union(physical)
+                let mode = InterceptedKeyMode.mappedKey(outputKeyCode: KeyCodeCatalog.i, modifiers: outModifiers, repeats: false)
+                activeInterceptedKeys[input.keyCode] = mode
+                return HyperDecision(
+                    shouldConsume: true,
+                    actions: [.sendKey(keyCode: KeyCodeCatalog.i, kind: .keyDown, modifiers: outModifiers)],
+                    isHoldingHyper: true,
+                    feedback: HyperFeedbackEvent(
+                        summary: "Hyper+C → VS Code に ⌘⌃I を送信",
+                        detail: "Command+Control+I を送信",
+                        isSuccess: true
+                    )
+                )
             } else {
+                let target = config.chatApp.bundleIdentifier.isEmpty ? AppTarget.cursor : config.chatApp
                 activeInterceptedKeys[input.keyCode] = .consumedOnly
                 return HyperDecision(
                     shouldConsume: true,
-                    actions: [.activateApp(.cursor)],
+                    actions: [.activateApp(target)],
                     isHoldingHyper: true,
                     feedback: HyperFeedbackEvent(
-                        summary: "Hyper+C → Cursor に切り替えを要求",
-                        detail: "Cursor が前面にない場合の動作",
+                        summary: "Hyper+C → \(target.name) でチャットを開く",
+                        detail: "\(target.name) に切り替えてチャットを呼び出し",
                         isSuccess: true
                     )
                 )
@@ -398,17 +463,21 @@ public final class HyperEngine: @unchecked Sendable {
                 )
             }
 
-        case KeyCodeCatalog.num1, KeyCodeCatalog.num2, KeyCodeCatalog.num3:
+        case KeyCodeCatalog.num1, KeyCodeCatalog.num2, KeyCodeCatalog.num3, KeyCodeCatalog.num4, KeyCodeCatalog.num5:
             guard config.starterEnabled else { return nil }
             if config.onboardingStep == .starter && input.keyCode != KeyCodeCatalog.num1 { return nil }
-            activeInterceptedKeys[input.keyCode] = .consumedOnly
             let slot: Int
             switch input.keyCode {
             case KeyCodeCatalog.num1: slot = 1
             case KeyCodeCatalog.num2: slot = 2
-            default: slot = 3
+            case KeyCodeCatalog.num3: slot = 3
+            case KeyCodeCatalog.num4: slot = 4
+            default: slot = 5
             }
             let target = config.appTarget(forSlot: slot)
+            // 追加スロット（4・5）が未割り当てなら安全ガード/パススルーへフォールバック
+            if slot >= 4 && target.bundleIdentifier.isEmpty { return nil }
+            activeInterceptedKeys[input.keyCode] = .consumedOnly
             return HyperDecision(
                 shouldConsume: true,
                 actions: [.activateApp(target)],

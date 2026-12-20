@@ -1,5 +1,6 @@
 import AppKit
 import Accessibility
+import Carbon.HIToolbox
 import Foundation
 import HyperCapsLockCore
 import Observation
@@ -94,6 +95,7 @@ final class AppState {
 
     private(set) var loginItemStatus = SMAppService.Status.notRegistered
     private(set) var isAccessibilityTrusted = false
+    private(set) var isSecureInputActive = false
     private(set) var voiceOverEnabled = false
     var voiceOverUsesOtherModifier = false
     static let voiceOverWarning = "Caps Lock を変換すると、VoiceOver の修飾キーとして使えなくなります。Caps Lock を読み上げ操作に使う方は JIS 英数を選ぶか、変換を停止したままにしてください。"
@@ -119,7 +121,10 @@ final class AppState {
     private var verifiedSelectionThisSession = false
     private var shouldAutoResumeAfterSystemPause = false
     var canResumeFromMenu: Bool { config.onboardingStep == .completed }
-    private(set) var selectedKeyboardID: UInt64?
+    var shouldShowWindowOnLaunch: Bool {
+        config.onboardingStep != .completed || !runtimeStatus.isOperational
+    }
+    private(set) var activeKeyboardIDs: [UInt64] = []
     private(set) var capsLockKeyboards: [CapsLockKeyboard] = []
     private(set) var capsLockConflicts: [CapsLockSystemConflict] = []
     private(set) var capsLockSetupIssue: String?
@@ -136,7 +141,11 @@ final class AppState {
             return "\(conflict.deviceName) の既存の \(conflict.mappedDestinationName) を維持中です。別のキーボードか JIS 英数を選ぶか、停止したまま使えます。"
         }
         if let capsLockSetupIssue { return capsLockSetupIssue }
-        if selectedKeyboardID == nil { return "CapsLock を使うキーボードを選んでください。" }
+        if activeKeyboardIDs.isEmpty {
+            return capsLockKeyboards.isEmpty
+                ? "キーボードが見つかりません。"
+                : "選んだキーボードが見つかりません。一覧から使うキーボードを選び直してください。"
+        }
         return nil
     }
 
@@ -159,6 +168,9 @@ final class AppState {
     private var started = false
     private var starterActivation: (target: AppTarget, attempt: UUID)?
     private var starterTimeout: Task<Void, Never>?
+    private var wakeResumeTask: Task<Void, Never>?
+    private var currentFrontmostBundleID: String?
+    private var previousFrontmostBundleID: String?
     /// 重い確認をメインスレッド外で行う。結果の反映だけ MainActor で行う。
     private let mappingProbe = BackgroundWorker<MappingProbeOutcome>()
     private let appScanner = BackgroundWorker<[AppTarget]>()
@@ -196,6 +208,11 @@ final class AppState {
             config.slot1App = defaults.slot1
             config.slot2App = defaults.slot2
             config.slot3App = defaults.slot3
+            if installedApps.contains(where: { $0.bundleIdentifier == AppTarget.cursor.bundleIdentifier }) {
+                config.chatApp = .cursor
+            } else if installedApps.contains(where: { $0.bundleIdentifier == AppTarget.vsCode.bundleIdentifier }) {
+                config.chatApp = .vsCode
+            }
         }
 
         refreshLoginItemStatus()
@@ -212,9 +229,10 @@ final class AppState {
                 title: "前回の終了で戻せなかった CapsLock の割り当てを復元しました",
                 detail: "前回は正常に終了できなかったようです。キー割り当ては元に戻っています。"
             )
-        } else if config.onboardingStep == .completed, config.launchAtLogin,
+        } else if config.onboardingStep == .completed,
+                  (config.autoResumeOnLaunch || config.launchAtLogin),
                   isAccessibilityTrusted, startObstacle == nil {
-            // ログイン時起動が有効かつセットアップ完了済みで障害がなければ、そのまま稼働を再開する。
+            // セットアップ完了済みで自動再開が有効、かつ障害がなければそのまま稼働を再開する。
             start(reuseVerifiedSelection: true)
         }
 
@@ -229,6 +247,10 @@ final class AppState {
 
     func openAccessibilitySettings() {
         openSettingsURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    }
+
+    func openInputMonitoringSettings() {
+        openSettingsURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
     }
 
     func openKeyboardModifierSettings() {
@@ -254,6 +276,7 @@ final class AppState {
         guard config.triggerMode.usesCapsLock else {
             capsLockConflicts = []
             capsLockSetupIssue = nil
+            activeKeyboardIDs = []
             return
         }
         capsLockConflicts = []
@@ -261,24 +284,45 @@ final class AppState {
         do {
             capsLockKeyboards = try hidutilService.keyboards()
             guard !runtimeStatus.isOperational else { return }
-            if selectedKeyboardID == nil, capsLockKeyboards.count == 1 {
-                selectedKeyboardID = capsLockKeyboards.first?.id
-            }
-            guard let selectedKeyboardID else {
-                capsLockSetupIssue = capsLockKeyboards.isEmpty ? "キーボードが見つかりません。" : nil
+            activeKeyboardIDs = resolveTargetKeyboardIDs(
+                from: capsLockKeyboards,
+                preferredName: config.preferredKeyboardName
+            )
+            guard !activeKeyboardIDs.isEmpty else {
+                capsLockSetupIssue = capsLockKeyboards.isEmpty
+                    ? "キーボードが見つかりません。"
+                    : "選んだキーボードが見つかりません。一覧から使うキーボードを選び直してください。"
                 return
             }
-            guard capsLockKeyboards.contains(where: { $0.id == selectedKeyboardID }) else {
-                capsLockSetupIssue = "選んだキーボードが見つかりません。一覧から使うキーボードを選び直してください。"
-                return
+            var conflicts: [CapsLockSystemConflict] = []
+            for deviceID in activeKeyboardIDs {
+                conflicts.append(contentsOf: try SystemModifierInspector.detectCapsLockConflicts(keyboardID: deviceID))
             }
-            capsLockConflicts = try SystemModifierInspector.detectCapsLockConflicts(keyboardID: selectedKeyboardID)
+            capsLockConflicts = conflicts
             if capsLockConflicts.isEmpty {
-                try hidutilService.preflight(deviceID: selectedKeyboardID, reservedUsage: config.capsLockReservedKey.hidUsage)
+                try hidutilService.preflight(deviceIDs: activeKeyboardIDs, reservedUsage: config.capsLockReservedKey.hidUsage)
             }
         } catch {
             capsLockSetupIssue = error.localizedDescription
         }
+    }
+
+    private func resolveTargetKeyboardIDs(from keyboards: [CapsLockKeyboard], preferredName: String?) -> [UInt64] {
+        guard let preferredName, !preferredName.isEmpty else {
+            return keyboards.map(\.id)
+        }
+        let exact = keyboards.filter { $0.name == preferredName }
+        if !exact.isEmpty { return exact.map(\.id) }
+        // 再接続で末尾の ID 表記（例: " (0x...)"）が変わった場合はベース名で照合する。
+        let basePreferred = Self.baseKeyboardName(preferredName)
+        return keyboards.filter { Self.baseKeyboardName($0.name) == basePreferred }.map(\.id)
+    }
+
+    private static func baseKeyboardName(_ name: String) -> String {
+        if let range = name.range(of: " (0x", options: .backwards) {
+            return String(name[..<range.lowerBound])
+        }
+        return name
     }
 
     func recheckSetup() {
@@ -299,9 +343,9 @@ final class AppState {
         refreshSetup()
     }
 
-    func selectKeyboard(_ id: UInt64) {
-        guard selectedKeyboardID != id, prepareForTriggerChange() else { return }
-        selectedKeyboardID = id
+    func selectKeyboardName(_ name: String?) {
+        guard config.preferredKeyboardName != name, prepareForTriggerChange() else { return }
+        config.preferredKeyboardName = name
         refreshSetup()
     }
 
@@ -330,6 +374,8 @@ final class AppState {
 
     private func start(reuseVerifiedSelection: Bool) {
         guard !runtimeStatus.isOperational else { return }
+        wakeResumeTask?.cancel()
+        wakeResumeTask = nil
         clearIssue("recovered-restore")
         stop()
         if case .restorationFailed = runtimeStatus { return }
@@ -348,8 +394,8 @@ final class AppState {
         }
 
         do {
-            if config.triggerMode.usesCapsLock, let selectedKeyboardID {
-                try hidutilService.apply(deviceID: selectedKeyboardID, reservedUsage: config.capsLockReservedKey.hidUsage)
+            if config.triggerMode.usesCapsLock, !activeKeyboardIDs.isEmpty {
+                try hidutilService.apply(deviceIDs: activeKeyboardIDs, reservedUsage: config.capsLockReservedKey.hidUsage)
             }
         } catch {
             blockRuntime(error.localizedDescription)
@@ -366,6 +412,8 @@ final class AppState {
 
     func stop() {
         runtimeEpoch &+= 1
+        wakeResumeTask?.cancel()
+        wakeResumeTask = nil
         systemPauseReason = nil
         shouldAutoResumeAfterSystemPause = false
         if config.isEnabled { config.isEnabled = false }
@@ -436,6 +484,13 @@ final class AppState {
         if keepEnabled && keepStarter && isStarterTrialEnabled && isStarterTestVerified {
             config.slot1App = starterTrialTarget
             config.starterEnabled = true
+            let hasCursor = installedApps.contains { $0.bundleIdentifier == AppTarget.cursor.bundleIdentifier }
+            let hasVSCode = installedApps.contains { $0.bundleIdentifier == AppTarget.vsCode.bundleIdentifier }
+            if hasCursor || hasVSCode {
+                config.chatApp = hasCursor ? .cursor : .vsCode
+                config.chatShortcutEnabled = true
+                config.panelShortcutEnabled = true
+            }
         }
         resetStarterTrial()
         if !keepEnabled { stop() }
@@ -467,7 +522,11 @@ final class AppState {
 
     /// /Applications などの走査をメインスレッド外で行い、一覧の反映だけ MainActor で行う。
     func reloadInstalledApps() async {
-        let saved = [config.slot1App, config.slot2App, config.slot3App, starterTrialTarget]
+        let saved = [
+            config.slot1App, config.slot2App, config.slot3App,
+            config.slot4App, config.slot5App, config.chatApp,
+            starterTrialTarget,
+        ]
         let discovery = appDiscovery
         let apps = await appScanner.run { discovery.discoverInstalledApps(including: saved) }
         appDiscovery.clearIconCache()
@@ -521,6 +580,8 @@ final class AppState {
     }
 
     func finishTermination() {
+        wakeResumeTask?.cancel()
+        wakeResumeTask = nil
         permissionTimer?.invalidate()
         permissionTimer = nil
         permissionTimerInterval = 0
@@ -563,6 +624,7 @@ final class AppState {
         voiceOverEnabled = readVoiceOverStatus()
         if !voiceOverEnabled { voiceOverUsesOtherModifier = false }
         isAccessibilityTrusted = EventTapService.isAccessibilityTrusted()
+        isSecureInputActive = IsSecureEventInputEnabled()
         if case .waitingForPermission = runtimeStatus, isAccessibilityTrusted {
             runtimeStatus = .stopped
         }
@@ -576,18 +638,18 @@ final class AppState {
             blockRuntime("キー監視が終了しました。権限を確認してから、有効にし直してください。")
             return
         }
-        if config.triggerMode.usesCapsLock, let selectedKeyboardID {
+        if config.triggerMode.usesCapsLock, !activeKeyboardIDs.isEmpty {
             if fromTimer {
                 operationalCheckTicks += 1
                 guard operationalCheckTicks % 3 == 0 else { return }
             }
-            probeCapsLockMapping(keyboardID: selectedKeyboardID)
+            probeCapsLockMapping(keyboardIDs: activeKeyboardIDs)
         }
     }
 
     /// 復元記録の読み込み・IOHID 列挙・IORegistry 走査はメインスレッド外で行う。
     /// 前回の確認が終わるまで次は始めない。結果は、その間に停止や再開がなければ反映する。
-    private func probeCapsLockMapping(keyboardID: UInt64) {
+    private func probeCapsLockMapping(keyboardIDs: [UInt64]) {
         guard !mappingProbe.isRunning else { return }
         let epoch = runtimeEpoch
         let validator = hidutilService.makeMappingValidator()
@@ -596,7 +658,10 @@ final class AppState {
             let outcome = await mappingProbe.run {
                 do {
                     try validator.validate()
-                    let conflicts = try SystemModifierInspector.detectCapsLockConflicts(keyboardID: keyboardID)
+                    var conflicts: [CapsLockSystemConflict] = []
+                    for keyboardID in keyboardIDs {
+                        conflicts.append(contentsOf: try SystemModifierInspector.detectCapsLockConflicts(keyboardID: keyboardID))
+                    }
                     return conflicts.isEmpty ? .healthy : .conflicts(conflicts)
                 } catch {
                     return .failed(error.localizedDescription)
@@ -639,7 +704,9 @@ final class AppState {
     }
 
     private func wireCallbacks() {
-        eventTapService.updateFrontmostBundleIdentifier(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        let initialFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        currentFrontmostBundleID = initialFrontmost
+        eventTapService.updateFrontmostBundleIdentifier(initialFrontmost)
         syncEventTapConfig()
         companionSoundService.setEnabled(config.companionSoundEnabled)
 
@@ -658,9 +725,9 @@ final class AppState {
             }
         }
 
-        eventTapService.onActivateApp = { [weak self] target, fromSlotOne in
+        eventTapService.onActivateApp = { [weak self] target, fromSlotOne, fromChatShortcut in
             Task { @MainActor [weak self] in
-                await self?.activateApp(target, fromSlotOne: fromSlotOne)
+                await self?.activateApp(target, fromSlotOne: fromSlotOne, fromChatShortcut: fromChatShortcut)
             }
         }
 
@@ -724,10 +791,33 @@ final class AppState {
         }
     }
 
-    private func activateApp(_ target: AppTarget, fromSlotOne: Bool) async {
+    private func activateApp(_ target: AppTarget, fromSlotOne: Bool, fromChatShortcut: Bool = false) async {
         guard runtimeStatus.isOperational else { return }
         let isTest = fromSlotOne && config.onboardingStep == .starter && target == starterTrialTarget
         let attempt = UUID()
+
+        if fromChatShortcut {
+            var effectiveTarget = target
+            if effectiveTarget == .cursor,
+               !installedApps.contains(where: { $0.bundleIdentifier == AppTarget.cursor.bundleIdentifier }),
+               installedApps.contains(where: { $0.bundleIdentifier == AppTarget.vsCode.bundleIdentifier }) {
+                effectiveTarget = .vsCode
+            }
+            if await appDiscovery.activate(effectiveTarget) {
+                clearIssue("app-activation")
+                try? await Task.sleep(for: .milliseconds(160))
+                guard runtimeStatus.isOperational else { return }
+                if effectiveTarget.bundleIdentifier == AppTarget.vsCode.bundleIdentifier {
+                    eventTapService.postShortcut(keyCode: KeyCodeCatalog.i, modifiers: [.command, .control])
+                } else {
+                    eventTapService.postShortcut(keyCode: KeyCodeCatalog.l, modifiers: .command)
+                }
+            } else if runtimeStatus.isOperational {
+                setIssue(id: "app-activation", title: "アプリを開けませんでした", detail: "「\(effectiveTarget.name)」のインストール先を確認してください。チャット対象は設定で選び直せます。")
+            }
+            return
+        }
+
         if isTest {
             guard isStarterTrialEnabled else { return }
             let frontmostID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -752,7 +842,26 @@ final class AppState {
                 self.clearStarterTrial()
                 self.setIssue(id: "app-activation", title: "切り替えを確認できませんでした", detail: "「\(target.name)」が前面に来るか確認するか、別のアプリを選んでください。")
             }
+        } else if !target.bundleIdentifier.isEmpty,
+                  currentFrontmostBundleID == target.bundleIdentifier,
+                  let prevID = previousFrontmostBundleID,
+                  prevID != target.bundleIdentifier {
+            // すでに前面にあるスロットをもう一度押したときは、直前に使っていたアプリへ往復トグルする。
+            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: prevID).first {
+                if running.activate(options: []) {
+                    clearIssue("app-activation")
+                    return
+                }
+            } else if let prevURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: prevID) {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                if (try? await NSWorkspace.shared.openApplication(at: prevURL, configuration: configuration)) != nil {
+                    clearIssue("app-activation")
+                    return
+                }
+            }
         }
+
         if await appDiscovery.activate(target) {
             if isTest, starterActivation?.attempt == attempt {
                 observeFrontmostApp(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
@@ -774,6 +883,10 @@ final class AppState {
     }
 
     private func observeFrontmostApp(_ bundleID: String?) {
+        if let bundleID, !bundleID.isEmpty, bundleID != currentFrontmostBundleID {
+            previousFrontmostBundleID = currentFrontmostBundleID
+            currentFrontmostBundleID = bundleID
+        }
         eventTapService.updateFrontmostBundleIdentifier(bundleID)
         guard starterActivation != nil else { return }
         starterJourney.observe(bundleID, guideID: AppDiscoveryService.guideBundleID)
@@ -784,6 +897,28 @@ final class AppState {
             starterActivation = nil
             clearIssue("app-activation")
             if voiceOverEnabled { AccessibilityNotification.Announcement("アプリとの往復を確認しました").post() }
+        }
+    }
+
+    private func scheduleWakeAutoResume() {
+        guard shouldAutoResumeAfterSystemPause, runtimeStatus == .stopped else { return }
+        wakeResumeTask?.cancel()
+        wakeResumeTask = Task { @MainActor [weak self] in
+            // Bluetooth / USB キーボードの再接続を待ちながら段階的に再試行する。
+            let retryDelaysMs: [UInt64] = [400, 1000, 1500, 2500, 3000]
+            for delayMs in retryDelaysMs {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard !Task.isCancelled, let self else { return }
+                guard self.shouldAutoResumeAfterSystemPause, self.runtimeStatus == .stopped else { return }
+                self.refreshSetup()
+                if self.isAccessibilityTrusted, self.startObstacle == nil {
+                    self.shouldAutoResumeAfterSystemPause = false
+                    self.start(reuseVerifiedSelection: true)
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.shouldAutoResumeAfterSystemPause = false
         }
     }
 
@@ -817,12 +952,7 @@ final class AppState {
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self, self.shouldAutoResumeAfterSystemPause, self.runtimeStatus == .stopped else { return }
-                    self.shouldAutoResumeAfterSystemPause = false
-                    self.refreshSetup()
-                    if self.isAccessibilityTrusted, self.startObstacle == nil {
-                        self.start(reuseVerifiedSelection: true)
-                    }
+                    self?.scheduleWakeAutoResume()
                 }
             })
         }

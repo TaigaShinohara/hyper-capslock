@@ -40,12 +40,24 @@ public protocol HidMappingStore {
     func setMappings(_ entries: [HidKeyMappingEntry], for id: UInt64) throws
 }
 
+public struct HidDeviceMappingRecord: Codable, Equatable, Sendable {
+    public let serviceID: UInt64
+    public let ownedEntry: HidKeyMappingEntry
+    public let before: [HidKeyMappingEntry]
+}
+
 public struct HidMappingJournal: Codable {
     public fileprivate(set) var writeConfirmed = false
     fileprivate let bootSession: UUID
     fileprivate let serviceID: UInt64
     fileprivate let ownedEntry: HidKeyMappingEntry
     fileprivate let before: [HidKeyMappingEntry]
+    fileprivate let additionalRecords: [HidDeviceMappingRecord]?
+
+    fileprivate var allRecords: [HidDeviceMappingRecord] {
+        [HidDeviceMappingRecord(serviceID: serviceID, ownedEntry: ownedEntry, before: before)]
+            + (additionalRecords ?? [])
+    }
 }
 
 public protocol HidMappingJournalStore {
@@ -164,35 +176,61 @@ public final class HidutilPlan: @unchecked Sendable {
     }
 
     public func preflight(deviceID: UInt64, reservedUsage: UInt64) throws {
+        try preflight(deviceIDs: [deviceID], reservedUsage: reservedUsage)
+    }
+
+    public func preflight(deviceIDs: [UInt64], reservedUsage: UInt64) throws {
+        let uniqueIDs = Self.deduplicated(deviceIDs)
+        guard !uniqueIDs.isEmpty else { throw HidMappingError.keyboardUnavailable }
         guard let lease = try journalStore.acquireOwnership() else { throw HidMappingError.mappingInUse }
         defer { withExtendedLifetime(lease) {} }
         try ensureJournalIsClear()
         _ = try bootSession()
-        _ = try baseline(for: deviceID, reservedUsage: reservedUsage)
+        for id in uniqueIDs {
+            _ = try baseline(for: id, reservedUsage: reservedUsage)
+        }
     }
 
     public func apply(deviceID: UInt64, reservedUsage: UInt64) throws {
+        try apply(deviceIDs: [deviceID], reservedUsage: reservedUsage)
+    }
+
+    public func apply(deviceIDs: [UInt64], reservedUsage: UInt64) throws {
+        let uniqueIDs = Self.deduplicated(deviceIDs)
+        guard !uniqueIDs.isEmpty else { throw HidMappingError.keyboardUnavailable }
         guard ownership == nil, let lease = try journalStore.acquireOwnership() else {
             throw HidMappingError.mappingInUse
         }
         try ensureJournalIsClear()
         let session = try bootSession()
-        let before = try baseline(for: deviceID, reservedUsage: reservedUsage)
         let entry = HidKeyMappingEntry(src: KeyCodeCatalog.hidCapsLock, dst: reservedUsage)
+
+        var records: [HidDeviceMappingRecord] = []
+        var expectedByID: [UInt64: [HidKeyMappingEntry]] = [:]
+        for id in uniqueIDs {
+            let before = try baseline(for: id, reservedUsage: reservedUsage)
+            records.append(HidDeviceMappingRecord(serviceID: id, ownedEntry: entry, before: before))
+            expectedByID[id] = try HidKeyboardSnapshot(id: id, mappings: before + [entry]).mappings
+        }
+
+        let primary = records[0]
+        let extras = records.count > 1 ? Array(records.dropFirst()) : nil
         var journal = HidMappingJournal(
             bootSession: session,
-            serviceID: deviceID,
-            ownedEntry: entry,
-            before: before
+            serviceID: primary.serviceID,
+            ownedEntry: primary.ownedEntry,
+            before: primary.before,
+            additionalRecords: extras
         )
-        let expected = try HidKeyboardSnapshot(id: deviceID, mappings: before + [entry]).mappings
         try journalStore.save(journal)
         ownership = lease
 
-        // Check again after journaling, before replacing the service's mapping array.
+        // Check again after journaling, before replacing any service's mapping array.
         do {
-            guard try baseline(for: deviceID, reservedUsage: reservedUsage) == before else {
-                throw HidMappingError.mappingChanged
+            for record in records {
+                guard try baseline(for: record.serviceID, reservedUsage: reservedUsage) == record.before else {
+                    throw HidMappingError.mappingChanged
+                }
             }
         } catch {
             try journalStore.clear()
@@ -200,9 +238,12 @@ public final class HidutilPlan: @unchecked Sendable {
             throw error
         }
 
-        try store.setMappings(expected, for: deviceID)
-        guard try store.snapshot(for: deviceID)?.mappings == expected else {
-            throw HidMappingError.writeUnverified
+        for record in records {
+            guard let expected = expectedByID[record.serviceID] else { continue }
+            try store.setMappings(expected, for: record.serviceID)
+            guard try store.snapshot(for: record.serviceID)?.mappings == expected else {
+                throw HidMappingError.writeUnverified
+            }
         }
         journal.writeConfirmed = true
         try journalStore.save(journal)
@@ -216,15 +257,19 @@ public final class HidutilPlan: @unchecked Sendable {
         }
 
         let snapshots = try readSnapshots()
-        guard let current = snapshots.first(where: { $0.id == journal.serviceID }),
-              current.mappings.contains(journal.ownedEntry) else {
-            throw HidMappingError.mappingChanged
+        let recordsByID = Dictionary(uniqueKeysWithValues: journal.allRecords.map { ($0.serviceID, $0) })
+        for record in journal.allRecords {
+            guard let current = snapshots.first(where: { $0.id == record.serviceID }),
+                  current.mappings.contains(record.ownedEntry) else {
+                throw HidMappingError.mappingChanged
+            }
         }
 
         for snapshot in snapshots {
+            let owned = recordsByID[snapshot.id]?.ownedEntry
             for entry in snapshot.mappings {
-                if snapshot.id == journal.serviceID {
-                    if entry == journal.ownedEntry { continue }
+                if let owned {
+                    if entry == owned { continue }
                     if entry.uses(KeyCodeCatalog.hidCapsLock) { throw HidMappingError.capsLockAssigned }
                 }
                 if entry.uses(journal.ownedEntry.dst) { throw HidMappingError.reservedKeyAssigned }
@@ -265,24 +310,24 @@ public final class HidutilPlan: @unchecked Sendable {
             try journalStore.clear()
             return
         }
-        guard let current = try store.snapshot(for: journal.serviceID),
-              current.mappings.contains(journal.ownedEntry) else {
-            try journalStore.clear()
-            return
-        }
 
-        let remaining = current.mappings.filter { $0 != journal.ownedEntry }
-        guard journal.writeConfirmed || remaining == journal.before else {
-            // A crash before readback leaves attribution uncertain when other rows also changed.
-            throw HidMappingError.restorationPending
-        }
-
-        guard try store.snapshot(for: journal.serviceID)?.mappings == current.mappings else {
-            throw HidMappingError.mappingChanged
-        }
-        try store.setMappings(remaining, for: journal.serviceID)
-        guard try store.snapshot(for: journal.serviceID)?.mappings == remaining else {
-            throw HidMappingError.writeUnverified
+        for record in journal.allRecords {
+            guard let current = try store.snapshot(for: record.serviceID),
+                  current.mappings.contains(record.ownedEntry) else {
+                continue
+            }
+            let remaining = current.mappings.filter { $0 != record.ownedEntry }
+            guard journal.writeConfirmed || remaining == record.before else {
+                // A crash before readback leaves attribution uncertain when other rows also changed.
+                throw HidMappingError.restorationPending
+            }
+            guard try store.snapshot(for: record.serviceID)?.mappings == current.mappings else {
+                throw HidMappingError.mappingChanged
+            }
+            try store.setMappings(remaining, for: record.serviceID)
+            guard try store.snapshot(for: record.serviceID)?.mappings == remaining else {
+                throw HidMappingError.writeUnverified
+            }
         }
         try journalStore.clear()
     }
@@ -298,17 +343,27 @@ public final class HidutilPlan: @unchecked Sendable {
 
     private func loadJournal() throws -> HidMappingJournal? {
         guard let journal = try journalStore.load() else { return nil }
-        guard journal.serviceID != 0,
-              journal.ownedEntry.src == KeyCodeCatalog.hidCapsLock,
-              Self.isSupportedReservedKey(journal.ownedEntry.dst),
-              !journal.before.contains(where: {
-                  $0.uses(journal.ownedEntry.src) || $0.uses(journal.ownedEntry.dst)
-              }),
-              let snapshot = try? HidKeyboardSnapshot(id: journal.serviceID, mappings: journal.before),
-              snapshot.mappings == journal.before else {
-            throw HidMappingError.journalUnavailable
+        var seenIDs = Set<UInt64>()
+        for record in journal.allRecords {
+            guard record.serviceID != 0,
+                  seenIDs.insert(record.serviceID).inserted,
+                  record.ownedEntry.src == KeyCodeCatalog.hidCapsLock,
+                  Self.isSupportedReservedKey(record.ownedEntry.dst),
+                  record.ownedEntry.dst == journal.ownedEntry.dst,
+                  !record.before.contains(where: {
+                      $0.uses(record.ownedEntry.src) || $0.uses(record.ownedEntry.dst)
+                  }),
+                  let snapshot = try? HidKeyboardSnapshot(id: record.serviceID, mappings: record.before),
+                  snapshot.mappings == record.before else {
+                throw HidMappingError.journalUnavailable
+            }
         }
         return journal
+    }
+
+    private static func deduplicated(_ ids: [UInt64]) -> [UInt64] {
+        var seen = Set<UInt64>()
+        return ids.filter { seen.insert($0).inserted }
     }
 
     private func readSnapshots() throws -> [HidKeyboardSnapshot] {

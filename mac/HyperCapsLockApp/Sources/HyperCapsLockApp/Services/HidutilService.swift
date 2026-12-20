@@ -40,8 +40,16 @@ final class HidutilService {
         try plan.preflight(deviceID: deviceID, reservedUsage: reservedUsage)
     }
 
+    func preflight(deviceIDs: [UInt64], reservedUsage: UInt64) throws {
+        try plan.preflight(deviceIDs: deviceIDs, reservedUsage: reservedUsage)
+    }
+
     func apply(deviceID: UInt64, reservedUsage: UInt64) throws {
         try plan.apply(deviceID: deviceID, reservedUsage: reservedUsage)
+    }
+
+    func apply(deviceIDs: [UInt64], reservedUsage: UInt64) throws {
+        try plan.apply(deviceIDs: deviceIDs, reservedUsage: reservedUsage)
     }
 
     func validateActiveMapping() throws {

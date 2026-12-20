@@ -543,4 +543,95 @@ struct HyperEngineTests {
         let d = pressHyperKey(engine, KeyCodeCatalog.c, bits: Self.cgShift, bundle: KeyCodeCatalog.cursorBundleID)
         #expect(d.actions == [.sendKey(keyCode: KeyCodeCatalog.l, kind: .keyDown, modifiers: [.command, .shift])])
     }
+
+    @Test("高速タイピングのロールオーバー（直前キーを離す前にトリガーを押下）でも単押しEscが発火する")
+    func rolloverKeyReleaseBeforeTriggerUpStillProducesEscape() {
+        let engine = HyperEngine()
+        let config = makeDefaultConfig()
+        #expect(!engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.a, kind: .keyDown, timestampMs: 1000), config: config).shouldConsume)
+        _ = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 1020), config: config)
+        #expect(!engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.a, kind: .keyUp, timestampMs: 1040), config: config).shouldConsume)
+        let up = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyUp, timestampMs: 1120), config: config)
+        #expect(up.actions == [
+            .sendKey(keyCode: KeyCodeCatalog.escape, kind: .keyDown, modifiers: []),
+            .sendKey(keyCode: KeyCodeCatalog.escape, kind: .keyUp, modifiers: []),
+        ])
+    }
+
+    @Test("Shift + 英数で本来の英数キー、Shift + CapsLockで本来のCapsLockトグルが動作する")
+    func shiftTriggerEscapeHatches() {
+        let engine = HyperEngine()
+        var config = makeDefaultConfig(jisEisuu: true)
+
+        let shiftEisuu = engine.handle(
+            HyperKeyInput(keyCode: KeyCodeCatalog.jisEisuu, kind: .keyDown, timestampMs: 100, modifierBits: Self.cgShift),
+            config: config
+        )
+        #expect(shiftEisuu.shouldConsume)
+        #expect(shiftEisuu.actions == [
+            .sendKey(keyCode: KeyCodeCatalog.jisEisuu, kind: .keyDown, modifiers: []),
+        ])
+        let shiftEisuuUp = engine.handle(
+            HyperKeyInput(keyCode: KeyCodeCatalog.jisEisuu, kind: .keyUp, timestampMs: 140, modifierBits: Self.cgShift),
+            config: config
+        )
+        #expect(shiftEisuuUp.shouldConsume)
+        #expect(shiftEisuuUp.actions == [
+            .sendKey(keyCode: KeyCodeCatalog.jisEisuu, kind: .keyUp, modifiers: []),
+        ])
+
+        config.triggerMode = .capsLock
+        let shiftCaps = engine.handle(
+            HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 200, modifierBits: Self.cgShift),
+            config: config
+        )
+        #expect(shiftCaps.shouldConsume)
+        #expect(shiftCaps.actions == [.toggleCapsLock])
+    }
+
+    @Test("VS Code 前面の Hyper+C は Cmd+Ctrl+I、別アプリからは chatApp を開く")
+    func vsCodeChatShortcut() {
+        let engine = HyperEngine()
+        var config = makeDefaultConfig(starter: true)
+        config.chatApp = .vsCode
+
+        _ = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 100), config: config)
+        let inVSCode = engine.handle(
+            HyperKeyInput(keyCode: KeyCodeCatalog.c, kind: .keyDown, timestampMs: 120, frontmostBundleIdentifier: KeyCodeCatalog.vsCodeBundleID),
+            config: config
+        )
+        #expect(inVSCode.actions == [.sendKey(keyCode: KeyCodeCatalog.i, kind: .keyDown, modifiers: [.command, .control])])
+
+        let inSafari = engine.handle(
+            HyperKeyInput(keyCode: KeyCodeCatalog.c, kind: .keyDown, timestampMs: 160, frontmostBundleIdentifier: "com.apple.Safari"),
+            config: config
+        )
+        #expect(inSafari.actions == [.activateApp(.vsCode)])
+    }
+
+    @Test("スロット 4・5 は割り当て済みのときだけ起動し、未割り当ては通常ガードにフォールバックする")
+    func extraSlotsFourAndFive() {
+        let engine = HyperEngine()
+        var config = makeDefaultConfig(starter: true)
+        config.slot4App = .vsCode
+        config.slot5App = .unassigned
+
+        _ = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 100), config: config)
+        let four = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.num4, kind: .keyDown, timestampMs: 120), config: config)
+        #expect(four.actions == [.activateApp(.vsCode)])
+
+        let five = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.num5, kind: .keyDown, timestampMs: 150), config: config)
+        #expect(five.actions == [.blocked(reason: "未割り当てキーを安全ガード", inputKeyCode: KeyCodeCatalog.num5)])
+    }
+
+    @Test("Hyper+M で最大化、Hyper+Z で元に戻すアクションを送る")
+    func windowMaximizeAndRestore() {
+        let engine = HyperEngine()
+        let config = makeDefaultConfig(windowSplit: true)
+        _ = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.f20, kind: .keyDown, timestampMs: 100), config: config)
+        let m = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.m, kind: .keyDown, timestampMs: 120), config: config)
+        let z = engine.handle(HyperKeyInput(keyCode: KeyCodeCatalog.z, kind: .keyDown, timestampMs: 150), config: config)
+        #expect(m.actions == [.snapWindow(.maximize)])
+        #expect(z.actions == [.snapWindow(.restore)])
+    }
 }

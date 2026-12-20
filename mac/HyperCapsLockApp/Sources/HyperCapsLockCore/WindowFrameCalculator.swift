@@ -32,6 +32,13 @@ public enum WindowFrameCalculator {
                 width: rightWidth,
                 height: visibleFrameCocoa.height
             )
+        case .maximize, .restore:
+            return CGRect(
+                x: visibleFrameCocoa.minX,
+                y: axY,
+                width: visibleFrameCocoa.width,
+                height: visibleFrameCocoa.height
+            )
         }
     }
 

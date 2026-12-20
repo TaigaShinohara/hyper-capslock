@@ -47,4 +47,20 @@ struct WindowPlacementTests {
         #expect(failure == nil)
         #expect(frame == target)
     }
+
+    @Test func acceptsCharacterGridTerminalRounding() {
+        var frame = original
+        let failure = WindowManagerService.placeWindow(
+            original: original, target: target, read: { frame },
+            setPosition: { frame.origin = $0; return true },
+            setSize: { proposed in
+                // Terminal.app / iTerm2 / Ghostty のように文字セル単位で数px小さく丸められる挙動を模倣
+                frame.size = CGSize(width: proposed.width - 8, height: proposed.height - 14)
+                return true
+            }
+        )
+        #expect(failure == nil)
+        #expect(frame.origin == target.origin)
+        #expect(frame.size == CGSize(width: target.width - 8, height: target.height - 14))
+    }
 }

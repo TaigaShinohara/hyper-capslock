@@ -3,19 +3,23 @@ import ApplicationServices
 import Foundation
 import HyperCapsLockCore
 
-/// Accessibility API を用いて最前面ウィンドウを左半分・右半分へ配置するサービス。
+/// Accessibility API を用いて最前面ウィンドウを左半分・右半分・最大化・復元へ配置するサービス。
 @MainActor
 final class WindowManagerService {
+    /// アプリ単位で分割・最大化前のフレームを記憶し、Hyper+Z で元に戻せるようにする。
+    private var preSnapFrames: [pid_t: CGRect] = [:]
+
     func snapFrontmostWindow(to side: WindowSnapSide) -> HyperFeedbackEvent {
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return failure("対象ウィンドウを取得できませんでした。") }
-        let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
+        let pid = frontApp.processIdentifier
+        let appElement = AXUIElementCreateApplication(pid)
 
         guard let windowElement = focusedWindow(of: appElement) else { return failure("対象ウィンドウを取得できませんでした。") }
 
-        return snapWindow(windowElement, to: side)
+        return snapWindow(windowElement, pid: pid, to: side)
     }
 
-    func snapWindow(_ windowElement: AXUIElement, to side: WindowSnapSide) -> HyperFeedbackEvent {
+    func snapWindow(_ windowElement: AXUIElement, pid: pid_t = 0, to side: WindowSnapSide) -> HyperFeedbackEvent {
         let screens = NSScreen.screens
         guard let primaryScreen = screens.first else { return failure("画面を取得できませんでした。") }
         let primaryHeight = primaryScreen.frame.height
@@ -23,6 +27,28 @@ final class WindowManagerService {
         guard let original = readAXFrame(of: windowElement) else {
             return failure("元の位置とサイズを確認できないため、配置を開始できません。")
         }
+
+        if side == .restore {
+            guard let savedFrame = preSnapFrames[pid] else {
+                return failure("このウィンドウの元の配置は記録されていません。")
+            }
+            if let issue = Self.placeWindow(
+                original: original, target: savedFrame, read: { self.readAXFrame(of: windowElement) },
+                setPosition: { point in
+                    var value = point
+                    return self.setAttribute(kAXPositionAttribute, of: windowElement, value: AXValueCreate(.cgPoint, &value))
+                },
+                setSize: { size in
+                    var value = size
+                    return self.setAttribute(kAXSizeAttribute, of: windowElement, value: AXValueCreate(.cgSize, &value))
+                }
+            ) {
+                return failure(issue)
+            }
+            preSnapFrames.removeValue(forKey: pid)
+            return HyperFeedbackEvent(summary: "ウィンドウを元の位置・サイズに戻しました", detail: "位置・サイズを確認済み")
+        }
+
         let targetScreen: NSScreen
         if let index = WindowFrameCalculator.bestMatchingScreenIndex(
                forAXWindowFrame: original,
@@ -40,6 +66,9 @@ final class WindowManagerService {
             primaryScreenHeight: primaryHeight,
             side: side
         )
+        if pid != 0 && preSnapFrames[pid] == nil {
+            preSnapFrames[pid] = original
+        }
         if let issue = Self.placeWindow(
             original: original, target: targetAXFrame, read: { self.readAXFrame(of: windowElement) },
             setPosition: { point in
@@ -53,8 +82,14 @@ final class WindowManagerService {
         ) {
             return failure(issue)
         }
-        let label = side == .leftHalf ? "左半分" : "右半分"
-        return HyperFeedbackEvent(summary: "ウィンドウを" + label + "に配置しました", detail: "位置・サイズを確認済み")
+        let label: String
+        switch side {
+        case .leftHalf: label = "左半分に配置しました"
+        case .rightHalf: label = "右半分に配置しました"
+        case .maximize: label = "最大化しました"
+        case .restore: label = "元に戻しました"
+        }
+        return HyperFeedbackEvent(summary: "ウィンドウを" + label, detail: "位置・サイズを確認済み")
     }
 
     private func focusedWindow(of appElement: AXUIElement) -> AXUIElement? {
@@ -107,34 +142,50 @@ final class WindowManagerService {
         return AXUIElementSetAttributeValue(window, name as CFString, value) == .success
     }
 
-    /// Some applications accept an AX write but clamp the resulting frame to their minimum size.
+    /// Some applications accept an AX write but clamp the resulting frame to their minimum size
+    /// or snap to character-cell increments (e.g. Terminal.app, iTerm2, Ghostty).
     static func placeWindow(
         original: CGRect, target: CGRect, read: () -> CGRect?,
         setPosition: (CGPoint) -> Bool, setSize: (CGSize) -> Bool
     ) -> String? {
-        func matches(_ frame: CGRect?, _ expected: CGRect) -> Bool {
+        func matchesExact(_ frame: CGRect?, _ expected: CGRect) -> Bool {
             guard let frame else { return false }
             return abs(frame.minX - expected.minX) <= 1 && abs(frame.minY - expected.minY) <= 1
                 && abs(frame.width - expected.width) <= 1 && abs(frame.height - expected.height) <= 1
         }
 
-        if matches(original, target) { return nil }
+        /// ターミナル等の文字グリッド単位で少し小さく丸められるウィンドウ（最大32pt縮小まで）を許容し、
+        /// 最小幅クランプ等によるはみ出し（+2pt超）は引き続き失敗としてロールバックする。
+        func matchesTarget(_ frame: CGRect?, _ expected: CGRect) -> Bool {
+            guard let frame else { return false }
+            let gridSlack: CGFloat = 32
+            let overflowTolerance: CGFloat = 2
+            let originOK = abs(frame.minX - expected.minX) <= overflowTolerance
+                && abs(frame.minY - expected.minY) <= overflowTolerance
+            let widthDelta = frame.width - expected.width
+            let heightDelta = frame.height - expected.height
+            let sizeOK = widthDelta >= -gridSlack && widthDelta <= overflowTolerance
+                && heightDelta >= -gridSlack && heightDelta <= overflowTolerance
+            return originOK && sizeOK
+        }
+
+        if matchesTarget(original, target) { return nil }
         // Set the size on the target display. Resizing can move the origin.
         let positioned = target.origin == original.origin || setPosition(target.origin)
         let resized = positioned && (target.size == original.size || setSize(target.size))
         if resized {
-            if !matches(read(), target) { _ = setPosition(target.origin) }
-            if matches(read(), target) { return nil }
+            if !matchesTarget(read(), target) { _ = setPosition(target.origin) }
+            if matchesTarget(read(), target) { return nil }
         }
 
-        if !matches(read(), original) {
+        if !matchesExact(read(), original) {
             // Try both dimensions even when the app rejects one of the restore writes.
             _ = setPosition(original.origin)
             _ = setSize(original.size)
             _ = setPosition(original.origin)
         }
         let actual = read()
-        if matches(actual, original) {
+        if matchesExact(actual, original) {
             return "このウィンドウは分割できません。元の位置とサイズを確認しました。"
         }
         if let actual {

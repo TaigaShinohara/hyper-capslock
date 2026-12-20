@@ -3,7 +3,8 @@ import SwiftUI
 
 struct MainControlView: View {
     @Bindable var appState: AppState
-    @State private var showOptionalFeatures = false
+    @State private var showOptionalFeatures = true
+    @State private var showExtraSlots = false
     @State private var showAdvanced = false
 
     var body: some View {
@@ -80,7 +81,7 @@ struct MainControlView: View {
                     Button("アクセシビリティを許可", action: appState.requestAccessibilityPermission)
                         .buttonStyle(.borderedProminent)
                 } else {
-                    Button("有効にする", action: appState.start)
+                    Button("有効にする", action: appState.resumeFromMenu)
                         .buttonStyle(.borderedProminent)
                         .disabled(appState.startObstacle != nil)
                 }
@@ -100,7 +101,7 @@ struct MainControlView: View {
             Text("トリガーキー")
                 .font(.headline)
             TriggerSetupView(appState: appState)
-            Text("キー変更、スリープ、ユーザー切り替えのあとに停止します。再開前に状態を確認してください。")
+            Text("スリープやユーザー切り替え時は安全に一時停止し、復帰後にキーボード再接続を待って自動再開します。キー設定を変えたときは手動で有効にしてください。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -116,9 +117,23 @@ struct MainControlView: View {
                 .toggleStyle(.switch)
 
             if appState.config.starterEnabled {
+                Text("すでに開いているアプリのスロットをもう一度押すと、直前のアプリへ戻れます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 ShortcutAppPicker(appState: appState, slot: 1, target: $appState.config.slot1App)
                 ShortcutAppPicker(appState: appState, slot: 2, target: $appState.config.slot2App)
                 ShortcutAppPicker(appState: appState, slot: 3, target: $appState.config.slot3App)
+
+                DisclosureGroup("追加スロット（4・5）", isExpanded: $showExtraSlots) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ShortcutAppPicker(appState: appState, slot: 4, target: $appState.config.slot4App)
+                        ShortcutAppPicker(appState: appState, slot: 5, target: $appState.config.slot5App)
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.subheadline)
 
                 Button("アプリ一覧を再読み込み", action: appState.refreshInstalledApps)
                     .controlSize(.small)
@@ -135,14 +150,23 @@ struct MainControlView: View {
 
             Toggle(isOn: $appState.config.chatShortcutEnabled) {
                 shortcutDescription(
-                    "Cursor のチャット",
+                    "エディタの AI チャット",
                     keys: "C",
-                    detail: "Cursor が前面なら Command + L を送ります。それ以外では Cursor に切り替えます。"
+                    detail: "Cursor（Command + L）または VS Code（Command + Control + I）のチャットを開きます。別アプリから押しても1回で切り替えてチャットを開きます。"
                 )
             }
             .toggleStyle(.switch)
-            .accessibilityLabel("Cursor のチャット（C）")
-            .accessibilityHint("Cursor に Command + L を送ります。それ以外のアプリでは、Cursor に切り替えます。")
+            .accessibilityLabel("エディタの AI チャット（C）")
+            .accessibilityHint("Cursor または VS Code のチャットを1回で開きます。")
+
+            if appState.config.chatShortcutEnabled {
+                Picker("チャットで開くエディタ", selection: $appState.config.chatApp) {
+                    Text("Cursor").tag(AppTarget.cursor)
+                    Text("Visual Studio Code").tag(AppTarget.vsCode)
+                }
+                .pickerStyle(.segmented)
+                .font(.subheadline)
+            }
 
             Toggle(isOn: $appState.config.panelShortcutEnabled) {
                 shortcutDescription(
@@ -170,7 +194,11 @@ struct MainControlView: View {
                 editorSection
 
                 Toggle(isOn: $appState.config.windowSplitEnabled) {
-                    shortcutDescription("ウィンドウの左右分割", keys: "Q / W", detail: "Q で左半分、W で右半分に配置します。")
+                    shortcutDescription(
+                        "ウィンドウの配置",
+                        keys: "Q / W / M / Z",
+                        detail: "Q で左半分、W で右半分、M で最大化、Z で配置前のサイズと位置に戻します。"
+                    )
                 }
                 .toggleStyle(.switch)
 
@@ -218,6 +246,9 @@ struct MainControlView: View {
                     )
                 }
                 .font(.subheadline)
+
+                Toggle("起動時に自動で稼働を再開する", isOn: $appState.config.autoResumeOnLaunch)
+                    .font(.subheadline)
 
                 Toggle("ログイン時にアプリを開く", isOn: Binding(
                     get: { appState.loginItemStatus == .enabled || appState.loginItemStatus == .requiresApproval },

@@ -21,7 +21,7 @@ struct TriggerSetupView: View {
             .pickerStyle(.segmented)
 
             if appState.config.triggerMode.usesEisuu {
-                Text("JIS の英数キーは短押しで Esc になります。有効中は入力ソースの切り替えに使えません。")
+                Text("JIS の英数キーは短押しで Esc になります。英数入力へ切り替えたいときは Shift + 英数 を押してください。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -45,32 +45,26 @@ struct TriggerSetupView: View {
         }
     }
 
-    private var connectedSelection: UInt64? {
-        appState.capsLockKeyboards.first { $0.id == appState.selectedKeyboardID }?.id
-    }
-
     private var capsLockSetup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("対象キーボードの CapsLock は、短押しで Esc、長押しでショートカットになります。")
+            Text("対象キーボードの CapsLock は短押しで Esc、長押しでショートカットになります。本来の大文字ロックは Shift + CapsLock で切り替えられます。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if appState.capsLockKeyboards.count > 1 ||
-                (appState.capsLockKeyboards.count == 1 && connectedSelection == nil) {
+            if appState.capsLockKeyboards.count > 1 || appState.config.preferredKeyboardName != nil {
                 Picker("対象キーボード", selection: Binding(
-                    get: { connectedSelection },
-                    set: { id in
-                        if let id {
-                            appState.selectKeyboard(id)
-                        }
-                    }
+                    get: { appState.config.preferredKeyboardName },
+                    set: { appState.selectKeyboardName($0) }
                 )) {
-                    if connectedSelection == nil {
-                        Text("キーボードを選択").tag(nil as UInt64?)
+                    Text("すべてのキーボード（自動追従・\(appState.capsLockKeyboards.count) 台）")
+                        .tag(nil as String?)
+                    if let saved = appState.config.preferredKeyboardName,
+                       !appState.capsLockKeyboards.contains(where: { $0.name == saved }) {
+                        Text("\(saved)（未接続）").tag(Optional(saved))
                     }
                     ForEach(appState.capsLockKeyboards, id: \.id) { keyboard in
-                        Text(keyboard.name).tag(Optional(keyboard.id))
+                        Text(keyboard.name).tag(Optional(keyboard.name))
                     }
                 }
             } else if let keyboard = appState.capsLockKeyboards.first {

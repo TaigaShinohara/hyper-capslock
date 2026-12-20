@@ -14,6 +14,11 @@ public struct AppTarget: Codable, Equatable, Hashable, Sendable {
     public static let cursor = AppTarget(
         name: "Cursor", bundleIdentifier: KeyCodeCatalog.cursorBundleID, path: "/Applications/Cursor.app"
     )
+    public static let vsCode = AppTarget(
+        name: "Visual Studio Code",
+        bundleIdentifier: KeyCodeCatalog.vsCodeBundleID,
+        path: "/Applications/Visual Studio Code.app"
+    )
 
     public var name: String
     public var bundleIdentifier: String
@@ -74,11 +79,17 @@ public struct HyperConfig: Codable, Equatable, Sendable {
     public var passthroughUnassignedAsFourModifiers: Bool
     public var tapThresholdMs: Int
     public var launchAtLogin: Bool
+    public var autoResumeOnLaunch: Bool
     public var companionSoundEnabled: Bool
+    /// `nil` のときは接続中の対象キーボードすべてに自動適用する。
+    public var preferredKeyboardName: String?
 
+    public var chatApp: AppTarget
     public var slot1App: AppTarget
     public var slot2App: AppTarget
     public var slot3App: AppTarget
+    public var slot4App: AppTarget
+    public var slot5App: AppTarget
 
     public init(
         isEnabled: Bool = false,
@@ -91,9 +102,12 @@ public struct HyperConfig: Codable, Equatable, Sendable {
         chatShortcutEnabled: Bool = false,
         panelShortcutEnabled: Bool = false,
         passthroughUnassignedAsFourModifiers: Bool = false,
-        tapThresholdMs: Int = 200,
+        tapThresholdMs: Int = 250,
         launchAtLogin: Bool = false,
+        autoResumeOnLaunch: Bool = true,
         companionSoundEnabled: Bool = false,
+        preferredKeyboardName: String? = nil,
+        chatApp: AppTarget = .cursor,
         slot1App: AppTarget = .cursor,
         slot2App: AppTarget = AppTarget(
             name: "Google Chrome",
@@ -104,7 +118,9 @@ public struct HyperConfig: Codable, Equatable, Sendable {
             name: "Terminal",
             bundleIdentifier: "com.apple.Terminal",
             path: "/System/Applications/Utilities/Terminal.app"
-        )
+        ),
+        slot4App: AppTarget = .unassigned,
+        slot5App: AppTarget = .unassigned
     ) {
         self.isEnabled = isEnabled
         self.onboardingStep = onboardingStep
@@ -118,10 +134,15 @@ public struct HyperConfig: Codable, Equatable, Sendable {
         self.passthroughUnassignedAsFourModifiers = passthroughUnassignedAsFourModifiers
         self.tapThresholdMs = tapThresholdMs
         self.launchAtLogin = launchAtLogin
+        self.autoResumeOnLaunch = autoResumeOnLaunch
         self.companionSoundEnabled = companionSoundEnabled
+        self.preferredKeyboardName = preferredKeyboardName
+        self.chatApp = chatApp
         self.slot1App = slot1App
         self.slot2App = slot2App
         self.slot3App = slot3App
+        self.slot4App = slot4App
+        self.slot5App = slot5App
     }
 
     private enum LegacyCodingKeys: String, CodingKey {
@@ -153,12 +174,17 @@ public struct HyperConfig: Codable, Equatable, Sendable {
             ) ?? defaults.passthroughUnassignedAsFourModifiers,
             tapThresholdMs: try values.decodeIfPresent(Int.self, forKey: .tapThresholdMs) ?? defaults.tapThresholdMs,
             launchAtLogin: try values.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin,
+            autoResumeOnLaunch: try values.decodeIfPresent(Bool.self, forKey: .autoResumeOnLaunch) ?? defaults.autoResumeOnLaunch,
             companionSoundEnabled: try values.decodeIfPresent(
                 Bool.self, forKey: .companionSoundEnabled
-            ) ?? (savedStep == .completed),
+            ) ?? defaults.companionSoundEnabled,
+            preferredKeyboardName: try values.decodeIfPresent(String.self, forKey: .preferredKeyboardName),
+            chatApp: try values.decodeIfPresent(AppTarget.self, forKey: .chatApp) ?? defaults.chatApp,
             slot1App: try values.decodeIfPresent(AppTarget.self, forKey: .slot1App) ?? defaults.slot1App,
             slot2App: try values.decodeIfPresent(AppTarget.self, forKey: .slot2App) ?? defaults.slot2App,
-            slot3App: try values.decodeIfPresent(AppTarget.self, forKey: .slot3App) ?? defaults.slot3App
+            slot3App: try values.decodeIfPresent(AppTarget.self, forKey: .slot3App) ?? defaults.slot3App,
+            slot4App: try values.decodeIfPresent(AppTarget.self, forKey: .slot4App) ?? defaults.slot4App,
+            slot5App: try values.decodeIfPresent(AppTarget.self, forKey: .slot5App) ?? defaults.slot5App
         )
     }
 
@@ -167,6 +193,8 @@ public struct HyperConfig: Codable, Equatable, Sendable {
         case 1: return slot1App
         case 2: return slot2App
         case 3: return slot3App
+        case 4: return slot4App
+        case 5: return slot5App
         default: return slot1App
         }
     }

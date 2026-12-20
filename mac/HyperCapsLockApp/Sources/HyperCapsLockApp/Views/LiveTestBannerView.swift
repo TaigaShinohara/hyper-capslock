@@ -30,16 +30,22 @@ struct LiveTestBannerView: View {
     }
 
     private var statusColor: Color {
+        if appState.runtimeStatus.isOperational && appState.isSecureInputActive {
+            return AppTheme.orange
+        }
         switch appState.runtimeStatus {
-        case .running: AppTheme.teal
-        case .waitingForPermission, .waitingForInput, .blocked: AppTheme.orange
-        case .restorationFailed: .red
-        case .stopped: .secondary
+        case .running: return AppTheme.teal
+        case .waitingForPermission, .waitingForInput, .blocked: return AppTheme.orange
+        case .restorationFailed: return .red
+        case .stopped: return .secondary
         }
     }
 
     private var description: String? {
         let status = appState.runtimeStatus
+        if status.isOperational && appState.isSecureInputActive {
+            return "パスワード欄やセキュアキーボード入力中のため、macOS の仕様でキー変換が一時的に待機しています。入力を終えると自動で戻ります。"
+        }
         switch status {
         case .running:
             if appState.config.onboardingStep == .completed && !appState.config.hasHoldShortcuts {
@@ -108,6 +114,10 @@ struct RuntimeIssueActionsView: View {
             case .blocked:
                 HStack {
                     Button("設定を再確認", action: appState.retryRuntime)
+                        .buttonStyle(.bordered)
+                    Button("アクセシビリティを開く", action: appState.openAccessibilitySettings)
+                        .buttonStyle(.bordered)
+                    Button("入力監視を開く", action: appState.openInputMonitoringSettings)
                         .buttonStyle(.bordered)
                     Button("手順を見る", action: appState.openSetupGuide)
                         .buttonStyle(.bordered)
