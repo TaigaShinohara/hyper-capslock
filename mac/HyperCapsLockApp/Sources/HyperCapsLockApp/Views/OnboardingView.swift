@@ -94,8 +94,18 @@ struct OnboardingView: View {
 
             switch appState.runtimeStatus {
             case .running where appState.isTriggerVerified:
-                Label("Esc の反応を確認しました", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(AppTheme.teal)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Esc の反応を確認しました", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(AppTheme.tealText)
+                        .font(.subheadline.weight(.semibold))
+                    Text("続けて Hyper+1 でのアプリ往復を試すか、Esc のみで使い始められます。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Label("ウィンドウを閉じても、メニューバーから稼働・一時停止できます。", systemImage: "menubar.rectangle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             case .stopped:
                 if !appState.isAccessibilityTrusted {
                     Text("アクセシビリティの許可が必要です。「キー選択に戻る」から許可を確認してください。")
@@ -106,9 +116,17 @@ struct OnboardingView: View {
             case .waitingForInput, .running:
                 VStack(alignment: .leading, spacing: 8) {
                     KeyCapView(label: appState.config.triggerMode.keyInstructionName, highlighted: true)
-                    Text("選んだキーを 1 回、短く押して離してください。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if !appState.isAppActive {
+                        Label("このウィンドウをクリックして前面にしてから、キーを短く押してください。", systemImage: "cursorarrow.click")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(AppTheme.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("この画面を前面にしたまま、選んだキーを 1 回、短く押して離してください。")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let duration = appState.recentFeedbacks.first?.heldTooLongMs {
                         Text("キーを受信しました。\(duration) ミリ秒の長押しです。短めに離すか、下の時間を長くして、もう一度試してください。")
                             .fixedSize(horizontal: false, vertical: true)
@@ -147,7 +165,8 @@ struct OnboardingView: View {
             if appState.isStarterTrialEnabled, trialIsReady {
                 if appState.isStarterTestVerified {
                     Label("往復を確認：\(appState.starterTrialTarget.name)", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(AppTheme.teal)
+                        .foregroundStyle(AppTheme.tealText)
+                        .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("\(appState.config.triggerMode.keyInstructionName) を押したまま 1 を押します。\(appState.starterTrialTarget.name) が開いたら一度キーを離し、同じ操作で戻ってください。Command＋Tab でも戻れます。")
@@ -167,12 +186,27 @@ struct OnboardingView: View {
         }
     }
 
+    /// TriggerSetupView 内で既に表示されている障害はフッターで二重表示しない。
+    private var footerObstacleHint: String? {
+        guard let obstacle = appState.startObstacle else { return nil }
+        if appState.capsLockSetupIssue != nil || !appState.capsLockConflicts.isEmpty {
+            return nil
+        }
+        if appState.voiceOverEnabled && appState.config.triggerMode.usesCapsLock && !appState.voiceOverUsesOtherModifier {
+            return nil
+        }
+        return obstacle
+    }
+
     private var footer: some View {
         VStack(alignment: .trailing, spacing: 10) {
             switch appState.config.onboardingStep {
             case .permissions:
-                if let obstacle = appState.startObstacle {
-                    Text(obstacle).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let hint = footerObstacleHint {
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     Button("有効にせず設定を開く", action: openInactiveSettings)
@@ -192,13 +226,13 @@ struct OnboardingView: View {
                     Spacer()
                     if trialIsReady {
                         Menu("その他") {
-                            Button("数字キーを試す") {
-                                appState.advanceOnboarding(to: .starter)
-                            }
                             Button("停止して設定を開く", action: openInactiveSettings)
                         }
-                        Button("完了", action: finishWithoutStarter)
-                            .buttonStyle(.borderedProminent)
+                        Button("Esc のみで完了", action: finishWithoutStarter)
+                        Button("数字キーを試す") {
+                            appState.advanceOnboarding(to: .starter)
+                        }
+                        .buttonStyle(.borderedProminent)
                     } else if case .stopped = appState.runtimeStatus {
                         Button("停止して設定を開く", action: openInactiveSettings)
                         Button("有効にして試す", action: appState.startTrial)
@@ -224,8 +258,8 @@ struct OnboardingView: View {
                                 Button("停止して設定を開く", action: openInactiveSettings)
                             }
                             Button("Esc のみで完了", action: finishWithoutStarter)
-                                .buttonStyle(.borderedProminent)
                             Button("往復を試す", action: appState.enableStarterTrial)
+                                .buttonStyle(.borderedProminent)
                                 .disabled(!appState.starterTargetAvailable)
                         } else {
                             Button("Esc のみで完了", action: finishWithoutStarter)

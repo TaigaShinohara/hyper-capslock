@@ -11,9 +11,18 @@ struct MainControlView: View {
             VStack(alignment: .leading, spacing: 10) {
                 header
                 if case .stopped = appState.runtimeStatus, let obstacle = appState.startObstacle {
-                    Text(obstacle)
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(AppTheme.orange)
+                            .padding(.top, 2)
+                            .accessibilityHidden(true)
+                        Text(obstacle)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
                 }
                 LiveTestBannerView(appState: appState)
             }
@@ -31,6 +40,11 @@ struct MainControlView: View {
                     starterSection
                     optionalFeaturesSection
                     advancedSection
+
+                    Label("ウィンドウを閉じても、メニューバーのアイコンから稼働・一時停止できます。", systemImage: "menubar.rectangle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
@@ -143,8 +157,15 @@ struct MainControlView: View {
         }
     }
 
+    private var activeOptionalFeatureCount: Int {
+        [appState.config.chatShortcutEnabled,
+         appState.config.panelShortcutEnabled,
+         appState.config.windowSplitEnabled,
+         appState.config.navigationEnabled].filter { $0 }.count
+    }
+
     private var optionalFeaturesSection: some View {
-        DisclosureGroup("追加ショートカット", isExpanded: $showOptionalFeatures) {
+        DisclosureGroup(isExpanded: $showOptionalFeatures) {
             VStack(alignment: .leading, spacing: 12) {
                 editorSection
 
@@ -163,6 +184,21 @@ struct MainControlView: View {
                 .toggleStyle(.switch)
             }
             .padding(.top, 10)
+        } label: {
+            HStack(spacing: 8) {
+                Text("追加ショートカット")
+                    .font(.headline)
+                Spacer()
+                Text(activeOptionalFeatureCount > 0 ? "\(activeOptionalFeatureCount) / 4 有効" : "すべてオフ")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(activeOptionalFeatureCount > 0 ? AppTheme.tealText : .secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(
+                        (activeOptionalFeatureCount > 0 ? AppTheme.teal : Color.secondary).opacity(0.12),
+                        in: Capsule()
+                    )
+            }
         }
         .padding(14)
         .cockpitCardSurface()

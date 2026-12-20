@@ -51,7 +51,7 @@ struct TriggerSetupView: View {
 
     private var capsLockSetup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("対象キーボードの CapsLock は短押しで Esc になり、\(appState.config.capsLockReservedKey.title) を予約します。有効中は、どのキーボードでもこのファンクションキーがトリガーになります。")
+            Text("対象キーボードの CapsLock は、短押しで Esc、長押しでショートカットになります。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -78,7 +78,7 @@ struct TriggerSetupView: View {
                     .font(.subheadline)
             }
 
-            DisclosureGroup("予約キーと競合の確認", isExpanded: $showsCapsLockDetails) {
+            DisclosureGroup("予約キーと競合の確認（詳細）", isExpanded: $showsCapsLockDetails) {
                 VStack(alignment: .leading, spacing: 8) {
                     Picker("CapsLock の予約キー", selection: Binding(
                         get: { appState.config.capsLockReservedKey },
@@ -89,7 +89,7 @@ struct TriggerSetupView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    Text("F18 は引き続き使えます。キーボード本体や他のアプリの割り当ては検出できない場合があります。使っていない方のファンクションキーを選んでください。")
+                    Text("内部で \(appState.config.capsLockReservedKey.title) を予約します。有効中は、どのキーボードでもこのファンクションキーがトリガーになります。F18 は引き続き使えます。キーボード本体や他のアプリの割り当ては検出できない場合があるため、使っていない方を選んでください。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

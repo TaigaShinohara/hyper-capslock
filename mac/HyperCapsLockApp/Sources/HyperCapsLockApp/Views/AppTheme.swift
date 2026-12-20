@@ -8,8 +8,10 @@ enum AppTheme {
     static let navy = Color(red: 20.0 / 255, green: 30.0 / 255, blue: 68.0 / 255)
     /// キーキャップの黒
     static let key = Color(red: 35.0 / 255, green: 35.0 / 255, blue: 41.0 / 255)
-    /// 計器盤のティール。文字や操作に使うため、アイコンの色より少し深くしてある
+    /// 計器盤のティール。ボタン・スイッチの tint やアイコン強調に使う
     static let teal = Color(red: 10.0 / 255, green: 128.0 / 255, blue: 122.0 / 255)
+    /// 文字・ラベル用の濃いティール（ライト背景上で WCAG AA 4.5:1 以上を確保）
+    static let tealText = Color(red: 7.0 / 255, green: 110.0 / 255, blue: 104.0 / 255)
     /// 相棒の LED のミント
     static let led = Color(red: 46.0 / 255, green: 230.0 / 255, blue: 184.0 / 255)
     /// ヘッドセットと計器のオレンジ

@@ -52,7 +52,12 @@ struct LiveTestBannerView: View {
                 return "\(feedback.summary)（\(feedback.detail)）"
             }
             return "トリガーキーの単押しで Esc を送れます。"
-        case .waitingForInput, .waitingForPermission, .stopped, .blocked, .restorationFailed:
+        case .waitingForInput:
+            if !appState.isAppActive {
+                return "このウィンドウをクリックして前面にしてから、選んだキーを短く押してください。"
+            }
+            return status.detail
+        case .waitingForPermission, .stopped, .blocked, .restorationFailed:
             return status.detail
         }
     }
@@ -61,16 +66,27 @@ struct LiveTestBannerView: View {
 struct RuntimeIssueActionsView: View {
     var appState: AppState
 
+    private var isCritical: Bool {
+        if case .restorationFailed = appState.runtimeStatus { return true }
+        return false
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(appState.runtimeIssues) { issue in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(issue.title)
-                        .font(.subheadline.weight(.semibold))
-                    Text(issue.detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(isCritical ? .red : AppTheme.orange)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(issue.title)
+                            .font(.subheadline.weight(.semibold))
+                        Text(issue.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -78,21 +94,38 @@ struct RuntimeIssueActionsView: View {
             case .restorationFailed:
                 HStack {
                     Button("復元を再試行", action: appState.stop)
+                        .buttonStyle(.bordered)
                     Button("キーボード設定を開く", action: appState.openKeyboardModifierSettings)
+                        .buttonStyle(.bordered)
                     Button("手順を見る", action: appState.openSetupGuide)
+                        .buttonStyle(.bordered)
                 }
+                .controlSize(.small)
             case .waitingForPermission:
                 Button("アクセシビリティを許可", action: appState.requestAccessibilityPermission)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
             case .blocked:
                 HStack {
                     Button("設定を再確認", action: appState.retryRuntime)
+                        .buttonStyle(.bordered)
                     Button("手順を見る", action: appState.openSetupGuide)
+                        .buttonStyle(.bordered)
                 }
+                .controlSize(.small)
             default:
                 if !appState.runtimeIssues.isEmpty {
                     Button("手順を見る", action: appState.openSetupGuide)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                 }
             }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            (isCritical ? Color.red : AppTheme.orange).opacity(0.11),
+            in: RoundedRectangle(cornerRadius: 10)
+        )
     }
 }

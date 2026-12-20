@@ -111,12 +111,14 @@ final class AppState {
     }
     private(set) var isHoldingHyper = false
     private(set) var isTriggerVerified = false
+    private(set) var isAppActive = NSApp?.isActive ?? true
     private(set) var starterJourney = StarterTrialJourney()
     var isStarterTestVerified: Bool { starterJourney.phase == .completed }
     private(set) var isStarterTrialEnabled = false
     var starterTrialTarget: AppTarget = .unassigned
     private var verifiedSelectionThisSession = false
-    var canResumeFromMenu: Bool { verifiedSelectionThisSession && config.onboardingStep == .completed }
+    private var shouldAutoResumeAfterSystemPause = false
+    var canResumeFromMenu: Bool { config.onboardingStep == .completed }
     private(set) var selectedKeyboardID: UInt64?
     private(set) var capsLockKeyboards: [CapsLockKeyboard] = []
     private(set) var capsLockConflicts: [CapsLockSystemConflict] = []
@@ -151,6 +153,7 @@ final class AppState {
     private var permissionTimerInterval: TimeInterval = 0
     private var operationalCheckTicks = 0
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var appObservers: [NSObjectProtocol] = []
     private var localKeyMonitor: Any?
     private var escapeTestTag: Int64?
     private var started = false
@@ -179,12 +182,15 @@ final class AppState {
         guard !started else { return }
         started = true
         let isFirstLaunch = Self.loadConfig() == nil
+        let initialSlots = (config.slot1App, config.slot2App, config.slot3App)
         Task { @MainActor [weak self] in
             guard let self else { return }
             await reloadInstalledApps()
-            // 初回起動の既定アプリは、一覧が読み終わってから、まだ誰も選んでいない枠にだけ入れる。
+            // 初回起動時は、読み込み中に手動変更されていなければ環境に合ったおすすめアプリを自動選定する。
             guard isFirstLaunch,
-                  config.slot1App == .unassigned, config.slot2App == .unassigned, config.slot3App == .unassigned
+                  config.slot1App == initialSlots.0,
+                  config.slot2App == initialSlots.1,
+                  config.slot3App == initialSlots.2
             else { return }
             let defaults = appDiscovery.recommendedDefaults(from: installedApps)
             config.slot1App = defaults.slot1
@@ -206,6 +212,10 @@ final class AppState {
                 title: "前回の終了で戻せなかった CapsLock の割り当てを復元しました",
                 detail: "前回は正常に終了できなかったようです。キー割り当ては元に戻っています。"
             )
+        } else if config.onboardingStep == .completed, config.launchAtLogin,
+                  isAccessibilityTrusted, startObstacle == nil {
+            // ログイン時起動が有効かつセットアップ完了済みで障害がなければ、そのまま稼働を再開する。
+            start(reuseVerifiedSelection: true)
         }
 
         reschedulePermissionTimerIfNeeded()
@@ -348,13 +358,16 @@ final class AppState {
 
         escapeTestTag = eventTapService.beginEscapeTest()
         config.isEnabled = true
-        isTriggerVerified = reuseVerifiedSelection && verifiedSelectionThisSession
+        let skipTest = reuseVerifiedSelection && (verifiedSelectionThisSession || config.onboardingStep == .completed)
+        if skipTest { verifiedSelectionThisSession = true }
+        isTriggerVerified = skipTest
         runtimeStatus = isTriggerVerified ? .running : .waitingForInput
     }
 
     func stop() {
         runtimeEpoch &+= 1
         systemPauseReason = nil
+        shouldAutoResumeAfterSystemPause = false
         if config.isEnabled { config.isEnabled = false }
         eventTapService.stop()
         companionSoundService.stopPlayback()
@@ -515,6 +528,9 @@ final class AppState {
         for observer in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
+        for observer in appObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     // MARK: - Runtime checks
@@ -664,6 +680,11 @@ final class AppState {
 
     private func recordFeedback(_ feedback: HyperFeedbackEvent) {
         recentFeedbacks = Array(([feedback] + recentFeedbacks).prefix(6))
+        if feedback.isEscTap, runtimeStatus == .waitingForInput, config.onboardingStep == .completed {
+            isTriggerVerified = true
+            verifiedSelectionThisSession = true
+            runtimeStatus = .running
+        }
         if voiceOverEnabled, feedback.heldTooLongMs != nil {
             AccessibilityNotification.Announcement("\(feedback.summary)。\(feedback.detail)").post()
         }
@@ -782,10 +803,34 @@ final class AppState {
                     let reason: SystemPauseReason = name == NSWorkspace.willSleepNotification ? .sleep : .sessionInactive
                     if self.runtimeStatus.isOperational {
                         self.stop()
-                        if self.runtimeStatus == .stopped { self.systemPauseReason = reason }
+                        if self.runtimeStatus == .stopped {
+                            self.systemPauseReason = reason
+                            self.shouldAutoResumeAfterSystemPause = true
+                        }
                     } else if self.systemPauseReason == .sessionInactive && reason == .sleep {
                         self.systemPauseReason = .sleep
                     }
+                }
+            })
+        }
+
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.shouldAutoResumeAfterSystemPause, self.runtimeStatus == .stopped else { return }
+                    self.shouldAutoResumeAfterSystemPause = false
+                    self.refreshSetup()
+                    if self.isAccessibilityTrusted, self.startObstacle == nil {
+                        self.start(reuseVerifiedSelection: true)
+                    }
+                }
+            })
+        }
+
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            appObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.isAppActive = (name == NSApplication.didBecomeActiveNotification)
                 }
             })
         }
