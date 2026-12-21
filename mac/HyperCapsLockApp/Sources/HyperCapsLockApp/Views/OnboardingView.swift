@@ -6,20 +6,22 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 10) {
-                    KeyMarkView()
-                    Text("Hyper CapsLock")
-                        .font(.title2.bold())
-                }
-                stepIndicator
+            HStack(spacing: 12) {
+                KeyMarkView()
+                Text(stepTitle)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(stepProgress)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
-            .padding(20)
+            .padding(AppTheme.inset)
 
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: AppTheme.sectionSpacing) {
                     switch appState.config.onboardingStep {
                     case .permissions:
                         selectionStep
@@ -30,50 +32,43 @@ struct OnboardingView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+                .padding(AppTheme.inset)
             }
 
             Divider()
 
             footer
-                .padding(20)
+                .padding(AppTheme.inset)
         }
         .frame(width: 540, height: 600)
         .tint(AppTheme.teal)
     }
 
-    private var stepIndicator: some View {
-        let label: String
+    private var stepTitle: String {
         switch appState.config.onboardingStep {
-        case .permissions: label = "1 / 2　キーの選択"
-        case .testEsc: label = "2 / 2　Esc の確認"
-        case .starter, .completed: label = "任意　数字キーの試用"
+        case .permissions: "キーを選ぶ"
+        case .testEsc: "Esc の確認"
+        case .starter, .completed: "数字キーでアプリを切り替える"
         }
-        return Text(label)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
+    }
+
+    private var stepProgress: String {
+        switch appState.config.onboardingStep {
+        case .permissions: "1 / 2"
+        case .testEsc: "2 / 2"
+        case .starter, .completed: "任意"
+        }
     }
 
     private var selectionStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("どのキーを使いますか？")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: AppTheme.sectionSpacing) {
             TriggerSetupView(appState: appState)
-
-            VStack(alignment: .leading, spacing: 6) {
-                if appState.isAccessibilityTrusted {
-                    Label("アクセシビリティは許可済み", systemImage: "checkmark.circle")
-                    Text("「有効にして試す」を選ぶとキー変換が始まります。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("アクセシビリティを許可")
-                        .font(.headline)
-                    Text("キー変換に必要です。システム設定で「Hyper CapsLock」を許可してから、有効にして試せます。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            Divider()
+            if appState.isAccessibilityTrusted {
+                Label("アクセシビリティは許可済み", systemImage: "checkmark.circle")
+            } else {
+                Text("キー変換にはアクセシビリティの許可が必要です。システム設定で「Hyper CapsLock」をオンにしてください。")
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             switch appState.runtimeStatus {
@@ -88,21 +83,14 @@ struct OnboardingView: View {
     }
 
     private var testStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("選んだキーを短く押して Esc を確認")
-                .font(.headline)
-
+        VStack(alignment: .leading, spacing: AppTheme.sectionSpacing) {
             switch appState.runtimeStatus {
             case .running where appState.isTriggerVerified:
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("Esc の反応を確認しました", systemImage: "checkmark.circle.fill")
+                    Label("Esc が届きました", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(AppTheme.tealText)
                         .font(.subheadline.weight(.semibold))
-                    Text("続けて Hyper+1 でのアプリ往復を試すか、Esc のみで使い始められます。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Label("ウィンドウを閉じても、メニューバーから稼働・一時停止できます。", systemImage: "menubar.rectangle")
+                    Label("閉じたあともメニューバーから再開・一時停止できます。", systemImage: "menubar.rectangle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -115,26 +103,33 @@ struct OnboardingView: View {
                 }
             case .waitingForInput, .running:
                 VStack(alignment: .leading, spacing: 8) {
-                    KeyCapView(label: appState.config.triggerMode.keyInstructionName, highlighted: true)
+                    HStack(spacing: 12) {
+                        KeyCapView(label: appState.config.triggerMode.keyInstructionName, highlighted: true)
+                        Image(systemName: "arrow.right")
+                            .accessibilityHidden(true)
+                        KeyCapView(label: "Esc")
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(appState.config.triggerMode.keyInstructionName) の短押しで Esc")
+                    .padding(.bottom, 8)
                     if !appState.isAppActive {
-                        Label("このウィンドウをクリックして前面にしてから、キーを短く押してください。", systemImage: "cursorarrow.click")
+                        Label("このウィンドウをクリックしてから、キーを短く押してください。", systemImage: "cursorarrow.click")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(AppTheme.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("この画面を前面にしたまま、選んだキーを 1 回、短く押して離してください。")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        Text("選んだキーを短く押して離してください。")
+                            .font(.headline)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let duration = appState.recentFeedbacks.first?.heldTooLongMs {
-                        Text("キーを受信しました。\(duration) ミリ秒の長押しです。短めに離すか、下の時間を長くして、もう一度試してください。")
+                        Text("\(duration) ミリ秒の長押しでした。早めに離すか、短押しの上限を延ばしてください。")
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Stepper("単押しと判定する時間：\(appState.config.tapThresholdMs) ミリ秒まで",
+                    Divider().padding(.vertical, 8)
+                    Stepper("短押しの上限　\(appState.config.tapThresholdMs) ミリ秒",
                             value: $appState.config.tapThresholdMs, in: HyperConfig.tapThresholdRange, step: 20)
-                    DisclosureGroup("キーを受信しないとき") {
-                        Text("Karabiner、Raycast、キーボード本体の設定で、そのキーが別の動作に割り当てられていないか確認してください。別のキーを試すには「キー選択に戻る」を選びます。")
+                    DisclosureGroup("反応しないとき") {
+                        Text("Karabiner、Raycast、キーボード本体で、同じキーに別の操作を割り当てていないか確認してください。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -152,24 +147,21 @@ struct OnboardingView: View {
     }
 
     private var starterStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("数字キーの試用")
-                .font(.headline)
-            Text("アプリを選び、Hyper+1 で往復を試します。必要な場合だけ続けてください。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
+        VStack(alignment: .leading, spacing: AppTheme.sectionSpacing) {
+            if !appState.isStarterTrialEnabled {
+                Text("往復を試すアプリを選んでください。")
+            }
             ShortcutAppPicker(appState: appState, slot: 1, target: $appState.starterTrialTarget)
                 .disabled(appState.isStarterTrialEnabled)
 
             if appState.isStarterTrialEnabled, trialIsReady {
                 if appState.isStarterTestVerified {
-                    Label("往復を確認：\(appState.starterTrialTarget.name)", systemImage: "checkmark.circle.fill")
+                    Label("\(appState.starterTrialTarget.name) から戻れました", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(AppTheme.tealText)
                         .font(.subheadline.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("\(appState.config.triggerMode.keyInstructionName) を押したまま 1 を押します。\(appState.starterTrialTarget.name) が開いたら一度キーを離し、同じ操作で戻ってください。Command＋Tab でも戻れます。")
+                    Text("\(appState.config.triggerMode.keyInstructionName) を押したまま 1 を押します。\(appState.starterTrialTarget.name) が開いたらキーを離します。同じ操作で戻ってください。Command＋Tab でも戻れます。")
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -186,28 +178,10 @@ struct OnboardingView: View {
         }
     }
 
-    /// TriggerSetupView 内で既に表示されている障害はフッターで二重表示しない。
-    private var footerObstacleHint: String? {
-        guard let obstacle = appState.startObstacle else { return nil }
-        if appState.capsLockSetupIssue != nil || !appState.capsLockConflicts.isEmpty {
-            return nil
-        }
-        if appState.voiceOverEnabled && appState.config.triggerMode.usesCapsLock && !appState.voiceOverUsesOtherModifier {
-            return nil
-        }
-        return obstacle
-    }
-
     private var footer: some View {
         VStack(alignment: .trailing, spacing: 10) {
             switch appState.config.onboardingStep {
             case .permissions:
-                if let hint = footerObstacleHint {
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 HStack {
                     Button("有効にせず設定を開く", action: openInactiveSettings)
                     Spacer()

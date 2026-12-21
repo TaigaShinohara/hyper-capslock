@@ -4,16 +4,22 @@ import SwiftUI
 /// 役割: teal = 主役（操作・実行中）、orange = 注意と相棒の差し色、
 /// yellow = キーキャップの強調（CAPS の文字色）、navy / key = キーの地色。
 enum AppTheme {
+    static let inset: CGFloat = 20
+    static let sectionSpacing: CGFloat = 16
+
     /// アイコンの背景の濃紺
     static let navy = Color(red: 20.0 / 255, green: 30.0 / 255, blue: 68.0 / 255)
     /// キーキャップの黒
     static let key = Color(red: 35.0 / 255, green: 35.0 / 255, blue: 41.0 / 255)
     /// 計器盤のティール。ボタン・スイッチの tint やアイコン強調に使う
     static let teal = Color(red: 10.0 / 255, green: 128.0 / 255, blue: 122.0 / 255)
-    /// 文字・ラベル用の濃いティール（ライト背景上で WCAG AA 4.5:1 以上を確保）
-    static let tealText = Color(red: 7.0 / 255, green: 110.0 / 255, blue: 104.0 / 255)
-    /// 相棒の LED のミント
-    static let led = Color(red: 46.0 / 255, green: 230.0 / 255, blue: 184.0 / 255)
+    /// 成功の表示は明暗に合わせてアイコンの色を使い分ける。
+    static let tealText = Color(nsColor: NSColor(name: nil) { appearance in
+        if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+            return NSColor(srgbRed: 46.0 / 255, green: 230.0 / 255, blue: 184.0 / 255, alpha: 1)
+        }
+        return NSColor(srgbRed: 7.0 / 255, green: 110.0 / 255, blue: 104.0 / 255, alpha: 1)
+    })
     /// ヘッドセットと計器のオレンジ
     static let orange = Color(red: 245.0 / 255, green: 125.0 / 255, blue: 30.0 / 255)
     /// CAPS の黄色
@@ -38,25 +44,5 @@ struct KeyMarkView: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-    }
-}
-
-/// セクションカードの面。淡い窓色の代わりに、明暗どちらの外観でも
-/// 文字のコントラストが保てるよう、地は primary の薄い色にして、
-/// 輪郭だけ計器盤のティールで引く。
-struct CockpitCardSurface: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(AppTheme.teal.opacity(0.28), lineWidth: 1)
-            )
-    }
-}
-
-extension View {
-    func cockpitCardSurface() -> some View {
-        modifier(CockpitCardSurface())
     }
 }

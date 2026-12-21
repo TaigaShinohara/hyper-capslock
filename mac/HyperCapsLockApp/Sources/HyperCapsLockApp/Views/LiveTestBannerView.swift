@@ -5,28 +5,33 @@ struct LiveTestBannerView: View {
     var appState: AppState
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 9, height: 9)
-                .padding(.top, 5)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(appState.runtimeTitle) · \(appState.config.triggerMode.title)")
-                    .font(.subheadline.weight(.semibold))
-                if let description {
-                    Text(description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            Label {
+                Text(appState.runtimeTitle)
+            } icon: {
+                Image(systemName: statusIcon)
+                    .foregroundStyle(statusColor)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .font(.title2.bold())
+            .accessibilityAddTraits(.isHeader)
+            if let description {
+                Text(description)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(12)
-        .cockpitCardSurface()
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    private var statusIcon: String {
+        if appState.runtimeStatus.isOperational && appState.isSecureInputActive { return "lock.fill" }
+        switch appState.runtimeStatus {
+        case .running: return "checkmark.circle.fill"
+        case .waitingForPermission, .waitingForInput: return "clock.fill"
+        case .blocked, .restorationFailed: return "exclamationmark.triangle.fill"
+        case .stopped: return "pause.circle.fill"
+        }
     }
 
     private var statusColor: Color {
@@ -34,7 +39,7 @@ struct LiveTestBannerView: View {
             return AppTheme.orange
         }
         switch appState.runtimeStatus {
-        case .running: return AppTheme.teal
+        case .running: return AppTheme.tealText
         case .waitingForPermission, .waitingForInput, .blocked: return AppTheme.orange
         case .restorationFailed: return .red
         case .stopped: return .secondary
@@ -44,27 +49,26 @@ struct LiveTestBannerView: View {
     private var description: String? {
         let status = appState.runtimeStatus
         if status.isOperational && appState.isSecureInputActive {
-            return "パスワード欄やセキュアキーボード入力中のため、macOS の仕様でキー変換が一時的に待機しています。入力を終えると自動で戻ります。"
+            return "安全な入力中は変換を休止します。入力後に自動で再開します。"
         }
         switch status {
         case .running:
-            if appState.config.onboardingStep == .completed && !appState.config.hasHoldShortcuts {
-                return "現在は単押し Esc のみ。長押しの組み合わせは未設定です。"
-            }
-            if appState.isHoldingHyper {
-                return "トリガーキーを長押し中。組み合わせるキーを押せます。"
+            if appState.isHoldingHyper && appState.config.hasHoldShortcuts {
+                return "長押し中です。次のキーを押してください。"
             }
             if let feedback = appState.recentFeedbacks.first {
                 return "\(feedback.summary)（\(feedback.detail)）"
             }
-            return "トリガーキーの単押しで Esc を送れます。"
+            return nil
         case .waitingForInput:
             if !appState.isAppActive {
                 return "このウィンドウをクリックして前面にしてから、選んだキーを短く押してください。"
             }
             return status.detail
-        case .waitingForPermission, .stopped, .blocked, .restorationFailed:
-            return status.detail
+        case .waitingForPermission:
+            return "許可したら、この画面で有効にしてください。"
+        case .stopped, .blocked, .restorationFailed:
+            return nil
         }
     }
 }
@@ -79,6 +83,11 @@ struct RuntimeIssueActionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let detail = appState.runtimeStatus.detail, !appState.runtimeStatus.isOperational,
+               appState.runtimeStatus != .waitingForPermission || appState.config.onboardingStep != .completed {
+                Text(detail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(appState.runtimeIssues) { issue in
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -107,7 +116,7 @@ struct RuntimeIssueActionsView: View {
                         .buttonStyle(.bordered)
                 }
                 .controlSize(.small)
-            case .waitingForPermission:
+            case .waitingForPermission where appState.config.onboardingStep != .completed:
                 Button("アクセシビリティを許可", action: appState.requestAccessibilityPermission)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)

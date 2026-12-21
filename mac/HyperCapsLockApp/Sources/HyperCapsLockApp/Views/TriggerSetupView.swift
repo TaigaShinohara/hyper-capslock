@@ -8,7 +8,7 @@ struct TriggerSetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("トリガーキー", selection: Binding(
+            Picker("使うキー", selection: Binding(
                 get: { appState.config.triggerMode },
                 set: { appState.setTriggerMode($0) }
             )) {
@@ -19,9 +19,29 @@ struct TriggerSetupView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .font(.headline)
+
+            HStack(spacing: 8) {
+                KeyCapView(label: appState.config.triggerMode.keyInstructionName)
+                Text("短押しで Esc")
+                if appState.config.hasHoldShortcuts {
+                    Divider().frame(height: 14)
+                    Text("長押しでショートカット")
+                } else {
+                    Text("（長押しは未設定）")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+
+            if appState.runtimeStatus.isOperational {
+                Text("キーを変更すると一時停止します。変更後は「有効にする」で再開できます。")
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if appState.config.triggerMode.usesEisuu {
-                Text("JIS の英数キーは短押しで Esc になります。英数入力へ切り替えたいときは Shift + 英数 を押してください。")
+                Text("Shift + 英数 で英数入力に切り替えます。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -47,7 +67,7 @@ struct TriggerSetupView: View {
 
     private var capsLockSetup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("対象キーボードの CapsLock は短押しで Esc、長押しでショートカットになります。本来の大文字ロックは Shift + CapsLock で切り替えられます。")
+            Text("Shift + CapsLock で大文字ロックを切り替えます。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -72,7 +92,7 @@ struct TriggerSetupView: View {
                     .font(.subheadline)
             }
 
-            DisclosureGroup("予約キーと競合の確認（詳細）", isExpanded: $showsCapsLockDetails) {
+            DisclosureGroup("予約キーと競合の確認", isExpanded: $showsCapsLockDetails) {
                 VStack(alignment: .leading, spacing: 8) {
                     Picker("CapsLock の予約キー", selection: Binding(
                         get: { appState.config.capsLockReservedKey },
@@ -83,7 +103,7 @@ struct TriggerSetupView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    Text("内部で \(appState.config.capsLockReservedKey.title) を予約します。有効中は、どのキーボードでもこのファンクションキーがトリガーになります。F18 は引き続き使えます。キーボード本体や他のアプリの割り当ては検出できない場合があるため、使っていない方を選んでください。")
+                    Text("すべてのキーボードで、選んだキーも CapsLock と同じ動作になります。検出できない割り当てもあるため、使っていないキーを選んでください。F18 はそのまま使えます。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -106,6 +126,13 @@ struct TriggerSetupView: View {
                     onOpenKeyboardSettings: appState.openKeyboardModifierSettings,
                     onRecheck: appState.recheckSetup
                 )
+            }
+            if appState.runtimeStatus == .stopped || appState.runtimeStatus == .waitingForPermission,
+               appState.capsLockSetupIssue == nil, appState.capsLockConflicts.isEmpty,
+               !appState.voiceOverEnabled || appState.voiceOverUsesOtherModifier,
+               let obstacle = appState.startObstacle {
+                Label(obstacle, systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let message = appState.setupRecheckMessage {
                 Text(message).font(.caption).fixedSize(horizontal: false, vertical: true)
