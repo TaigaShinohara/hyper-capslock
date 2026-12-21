@@ -7,9 +7,9 @@ struct KeyCapView: View {
 
     var body: some View {
         Text(label)
-            .font(.system(.caption, design: .monospaced).weight(.semibold))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .font(.system(.body, design: .monospaced).weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
             .background(
                 highlighted ? AppTheme.key : AppTheme.pale,
                 in: RoundedRectangle(cornerRadius: 6)

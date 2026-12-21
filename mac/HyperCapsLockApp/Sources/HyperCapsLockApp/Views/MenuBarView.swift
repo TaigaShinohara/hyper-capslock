@@ -16,7 +16,7 @@ struct MenuBarView: View {
     var body: some View {
         Text("\(appState.runtimeTitle) · \(appState.config.triggerMode.title)")
         if appState.runtimeStatus.isOperational && appState.isSecureInputActive {
-            Text("パスワード欄等のセキュア入力中は変換が待機します")
+            Text("安全な入力中は変換を休止します")
         }
         if let issue = appState.runtimeIssues.first(where: { $0.id == "window-placement" }) {
             Text(issue.title + "：" + issue.detail)

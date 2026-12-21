@@ -7,6 +7,7 @@ struct ShortcutAppPicker: View {
     @Binding var target: AppTarget
 
     var body: some View {
+        let unavailable = !appState.installedApps.contains { $0.bundleIdentifier == target.bundleIdentifier }
         HStack(spacing: 10) {
             KeyComboView(trigger: appState.config.triggerMode, key: String(slot))
 
@@ -23,8 +24,8 @@ struct ShortcutAppPicker: View {
                     }
                 }
             )) {
-                if !appState.installedApps.contains(where: { $0.bundleIdentifier == target.bundleIdentifier }) {
-                    Text(target.bundleIdentifier.isEmpty ? "アプリを選択" : "\(target.name)（見つかりません）")
+                if unavailable {
+                    Text(target.bundleIdentifier.isEmpty ? "アプリを選択" : target.name)
                         .tag(target.bundleIdentifier)
                 }
                 ForEach(appState.installedApps, id: \.bundleIdentifier) { app in
@@ -36,6 +37,11 @@ struct ShortcutAppPicker: View {
                 if let app = appState.chooseApplication() { target = app }
             }
             .accessibilityLabel("数字キー \(slot) のアプリをファイルから選ぶ")
+        }
+        if unavailable && !target.bundleIdentifier.isEmpty {
+            Label("\(target.name) が見つかりません。", systemImage: "exclamationmark.triangle")
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
