@@ -62,6 +62,12 @@ public enum ModifierConflictDetector {
             return "⌘ Command"
         case 0x700000029:
             return "⎋ Escape"
+        case KeyCodeCatalog.hidF19:
+            return "F19"
+        case KeyCodeCatalog.hidF20:
+            return "F20"
+        case KeyCodeCatalog.hidCapsLock:
+            return "⇪ CapsLock"
         case 0x700000090, 0x700000091, 0x100000001, 0xFF00000003:
             return "🌐 地球儀 / Fn"
         case 0, 0xFFFFFFFF, 0x700000000:

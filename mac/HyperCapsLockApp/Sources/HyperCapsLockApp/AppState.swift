@@ -132,6 +132,9 @@ final class AppState {
     private(set) var installedApps: [AppTarget] = []
     private(set) var recentFeedbacks: [HyperFeedbackEvent] = []
     private(set) var runtimeIssues: [RuntimeIssue] = []
+    private(set) var configLoadFailed = false
+    var showHelp = false
+    private(set) var eisuuKeyboardUnconfirmed = false
 
     var startObstacle: String? {
         if case let .restorationFailed(message) = runtimeStatus { return message }
@@ -187,13 +190,26 @@ final class AppState {
 
     init(readVoiceOverStatus: @escaping () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }) {
         self.readVoiceOverStatus = readVoiceOverStatus
-        config = Self.loadConfig() ?? HyperConfig()
+        var shouldRewriteClampedThreshold = false
+        switch Self.loadStoredConfig() {
+        case .missing:
+            config = HyperConfig()
+        case let .loaded(saved):
+            config = saved
+            shouldRewriteClampedThreshold = Self.storedTapThreshold() != saved.tapThresholdMs
+        case .unreadable:
+            config = HyperConfig()
+            configLoadFailed = true
+        }
+        if shouldRewriteClampedThreshold {
+            saveConfig()
+        }
     }
 
     func bootstrap() {
         guard !started else { return }
         started = true
-        let isFirstLaunch = Self.loadConfig() == nil
+        let isFirstLaunch = Self.loadStoredConfig() == .missing
         let initialSlots = (config.slot1App, config.slot2App, config.slot3App)
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -208,11 +224,7 @@ final class AppState {
             config.slot1App = defaults.slot1
             config.slot2App = defaults.slot2
             config.slot3App = defaults.slot3
-            if installedApps.contains(where: { $0.bundleIdentifier == AppTarget.cursor.bundleIdentifier }) {
-                config.chatApp = .cursor
-            } else if installedApps.contains(where: { $0.bundleIdentifier == AppTarget.vsCode.bundleIdentifier }) {
-                config.chatApp = .vsCode
-            }
+            config.chatApp = Self.preferredChatApp(from: installedApps)
         }
 
         refreshLoginItemStatus()
@@ -229,7 +241,8 @@ final class AppState {
                 title: "前回の終了で戻せなかった CapsLock の割り当てを復元しました",
                 detail: "前回は正常に終了できなかったようです。キー割り当ては元に戻っています。"
             )
-        } else if config.onboardingStep == .completed,
+        } else if !configLoadFailed,
+                  config.onboardingStep == .completed,
                   (config.autoResumeOnLaunch || config.launchAtLogin),
                   isAccessibilityTrusted, startObstacle == nil {
             // セットアップ完了済みで自動再開が有効、かつ障害がなければそのまま稼働を再開する。
@@ -247,10 +260,6 @@ final class AppState {
 
     func openAccessibilitySettings() {
         openSettingsURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-    }
-
-    func openInputMonitoringSettings() {
-        openSettingsURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
     }
 
     func openKeyboardModifierSettings() {
@@ -273,6 +282,7 @@ final class AppState {
                 runtimeStatus = startObstacle.map(HyperRuntimeStatus.blocked) ?? .stopped
             }
         }
+        refreshEisuuKeyboardHint()
         guard config.triggerMode.usesCapsLock else {
             capsLockConflicts = []
             capsLockSetupIssue = nil
@@ -298,6 +308,11 @@ final class AppState {
             for deviceID in activeKeyboardIDs {
                 conflicts.append(contentsOf: try SystemModifierInspector.detectCapsLockConflicts(keyboardID: deviceID))
             }
+            let names = Dictionary(uniqueKeysWithValues: capsLockKeyboards.map { ($0.id, $0.name) })
+            let hidConflicts = try hidutilService.existingCapsLockConflicts(deviceIDs: activeKeyboardIDs, deviceNames: names)
+            for conflict in hidConflicts where !conflicts.contains(where: { $0.id == conflict.id }) {
+                conflicts.append(conflict)
+            }
             capsLockConflicts = conflicts
             if capsLockConflicts.isEmpty {
                 try hidutilService.preflight(deviceIDs: activeKeyboardIDs, reservedUsage: config.capsLockReservedKey.hidUsage)
@@ -305,6 +320,15 @@ final class AppState {
         } catch {
             capsLockSetupIssue = error.localizedDescription
         }
+    }
+
+    private func refreshEisuuKeyboardHint() {
+        guard config.triggerMode.usesEisuu else {
+            eisuuKeyboardUnconfirmed = false
+            return
+        }
+        let ids = (try? hidutilService.keyboards().map(\.id)) ?? []
+        eisuuKeyboardUnconfirmed = !hidutilService.keyboardLooksLikeJIS(deviceIDs: ids)
     }
 
     private func resolveTargetKeyboardIDs(from keyboards: [CapsLockKeyboard], preferredName: String?) -> [UInt64] {
@@ -389,7 +413,7 @@ final class AppState {
             return
         }
         guard eventTapService.start() else {
-            runtimeStatus = .blocked("キー監視を開始できませんでした。システム設定のアクセシビリティと入力監視を確認してから、もう一度有効にしてください。")
+            runtimeStatus = .blocked("キー監視を開始できませんでした。システム設定のアクセシビリティで「Hyper CapsLock」をオンにしてから、もう一度有効にしてください。")
             return
         }
 
@@ -1003,14 +1027,62 @@ final class AppState {
         }
     }
 
+    func resetUnreadableConfig() {
+        configLoadFailed = false
+        var fresh = HyperConfig()
+        if !installedApps.isEmpty {
+            let defaults = appDiscovery.recommendedDefaults(from: installedApps)
+            fresh.slot1App = defaults.slot1
+            fresh.slot2App = defaults.slot2
+            fresh.slot3App = defaults.slot3
+            fresh.chatApp = Self.preferredChatApp(from: installedApps)
+        }
+        config = fresh
+        saveConfig()
+        refreshSetup()
+    }
+
+    private static func preferredChatApp(from installedApps: [AppTarget]) -> AppTarget {
+        if installedApps.contains(where: { $0.bundleIdentifier == AppTarget.cursor.bundleIdentifier }) {
+            return .cursor
+        }
+        if installedApps.contains(where: { $0.bundleIdentifier == AppTarget.vsCode.bundleIdentifier }) {
+            return .vsCode
+        }
+        return .unassigned
+    }
+
+    var chatAppUnavailable: Bool {
+        let id = config.chatApp.bundleIdentifier
+        guard !id.isEmpty else { return true }
+        if installedApps.contains(where: { $0.bundleIdentifier == id }) { return false }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) == nil
+    }
+
     private func saveConfig() {
+        guard !configLoadFailed else { return }
         if let data = try? JSONEncoder().encode(config) {
             UserDefaults.standard.set(data, forKey: Self.configStorageKey)
         }
     }
 
-    private static func loadConfig() -> HyperConfig? {
-        guard let data = UserDefaults.standard.data(forKey: configStorageKey) else { return nil }
-        return try? JSONDecoder().decode(HyperConfig.self, from: data)
+    private enum StoredConfigLoad: Equatable {
+        case missing
+        case loaded(HyperConfig)
+        case unreadable
+    }
+
+    private static func loadStoredConfig() -> StoredConfigLoad {
+        guard let data = UserDefaults.standard.data(forKey: configStorageKey) else { return .missing }
+        guard let decoded = try? JSONDecoder().decode(HyperConfig.self, from: data) else { return .unreadable }
+        return .loaded(decoded)
+    }
+
+    private static func storedTapThreshold() -> Int? {
+        guard let data = UserDefaults.standard.data(forKey: configStorageKey),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = object["tapThresholdMs"] as? NSNumber
+        else { return nil }
+        return value.intValue
     }
 }

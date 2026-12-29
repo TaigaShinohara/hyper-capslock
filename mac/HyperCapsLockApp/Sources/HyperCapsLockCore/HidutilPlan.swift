@@ -15,7 +15,7 @@ public struct HidKeyMappingEntry: Codable, Equatable, Sendable {
         self.dst = dst
     }
 
-    fileprivate func uses(_ usage: UInt64) -> Bool {
+    public func uses(_ usage: UInt64) -> Bool {
         src == usage || dst == usage
     }
 }
@@ -177,6 +177,25 @@ public final class HidutilPlan: @unchecked Sendable {
 
     public func preflight(deviceID: UInt64, reservedUsage: UInt64) throws {
         try preflight(deviceIDs: [deviceID], reservedUsage: reservedUsage)
+    }
+
+    /// 既存の CapsLock 割り当てを、変更先の名前付きで返す。書き込みはしない。
+    public func existingCapsLockConflicts(deviceIDs: [UInt64], deviceNames: [UInt64: String]) throws -> [CapsLockSystemConflict] {
+        let snapshots = try readSnapshots()
+        var conflicts: [CapsLockSystemConflict] = []
+        for id in Self.deduplicated(deviceIDs) {
+            guard let snapshot = snapshots.first(where: { $0.id == id }) else { continue }
+            for entry in snapshot.mappings where entry.src == KeyCodeCatalog.hidCapsLock && entry.dst != KeyCodeCatalog.hidCapsLock {
+                conflicts.append(
+                    CapsLockSystemConflict(
+                        deviceName: deviceNames[id] ?? "キーボード",
+                        destinationUsageID: entry.dst,
+                        mappedDestinationName: ModifierConflictDetector.destinationDisplayName(for: entry.dst)
+                    )
+                )
+            }
+        }
+        return conflicts
     }
 
     public func preflight(deviceIDs: [UInt64], reservedUsage: UInt64) throws {

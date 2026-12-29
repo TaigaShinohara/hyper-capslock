@@ -126,8 +126,6 @@ struct RuntimeIssueActionsView: View {
                         .buttonStyle(.bordered)
                     Button("アクセシビリティを開く", action: appState.openAccessibilitySettings)
                         .buttonStyle(.bordered)
-                    Button("入力監視を開く", action: appState.openInputMonitoringSettings)
-                        .buttonStyle(.bordered)
                     Button("手順を見る", action: appState.openSetupGuide)
                         .buttonStyle(.bordered)
                 }

@@ -27,6 +27,20 @@ struct HidutilPlanTests {
         #expect(!fixture.plan.hasPendingRestoration)
     }
 
+    @Test("Existing CapsLock HID mapping is reported with the destination name")
+    func reportsExistingCapsLockDestination() throws {
+        let assigned = HidKeyMappingEntry(src: KeyCodeCatalog.hidCapsLock, dst: original.dst)
+        let fixture = Fixture([selected: [assigned], other: []])
+        let conflicts = try fixture.plan.existingCapsLockConflicts(
+            deviceIDs: [selected],
+            deviceNames: [selected: "Virtual USB Keyboard"]
+        )
+        #expect(conflicts.count == 1)
+        #expect(conflicts[0].deviceName == "Virtual USB Keyboard")
+        #expect(conflicts[0].mappedDestinationName == "⌘ Command")
+        #expect(fixture.store.writes.isEmpty)
+    }
+
     @Test("Existing CapsLock source and destination each block a write")
     func rejectsCapsLockAssignments() {
         for entry in [

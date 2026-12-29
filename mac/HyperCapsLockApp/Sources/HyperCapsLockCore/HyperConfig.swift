@@ -63,6 +63,10 @@ public enum CapsLockReservedKey: String, Codable, CaseIterable, Sendable {
 public struct HyperConfig: Codable, Equatable, Sendable {
     public static let tapThresholdRange = 120...1_000
 
+    public static func clampedTapThreshold(_ value: Int) -> Int {
+        min(max(value, tapThresholdRange.lowerBound), tapThresholdRange.upperBound)
+    }
+
     public var hasHoldShortcuts: Bool {
         starterEnabled || chatShortcutEnabled || panelShortcutEnabled || windowSplitEnabled
             || navigationEnabled || passthroughUnassignedAsFourModifiers
@@ -132,7 +136,7 @@ public struct HyperConfig: Codable, Equatable, Sendable {
         self.chatShortcutEnabled = chatShortcutEnabled
         self.panelShortcutEnabled = panelShortcutEnabled
         self.passthroughUnassignedAsFourModifiers = passthroughUnassignedAsFourModifiers
-        self.tapThresholdMs = tapThresholdMs
+        self.tapThresholdMs = Self.clampedTapThreshold(tapThresholdMs)
         self.launchAtLogin = launchAtLogin
         self.autoResumeOnLaunch = autoResumeOnLaunch
         self.companionSoundEnabled = companionSoundEnabled
@@ -158,10 +162,19 @@ public struct HyperConfig: Codable, Equatable, Sendable {
         let defaults = HyperConfig()
         let starterPreference = try values.decodeIfPresent(Bool.self, forKey: .starterEnabled) ?? defaults.starterEnabled
         // 旧版では試用画面に入るだけで保存されていたため、未完了の試用は引き継がない。
+        // 現行形式（triggerMode あり）では、途中で終了しても同じ段階から再開する。
         let savedStarter = savedTrigger == nil && savedStep != .completed ? false : starterPreference
+        let restoredStep: OnboardingStep
+        if savedStep == .completed {
+            restoredStep = .completed
+        } else if savedTrigger != nil, let savedStep {
+            restoredStep = savedStep
+        } else {
+            restoredStep = .permissions
+        }
         self.init(
             isEnabled: false,
-            onboardingStep: savedStep == .completed ? .completed : .permissions,
+            onboardingStep: restoredStep,
             starterEnabled: savedStarter,
             windowSplitEnabled: try values.decodeIfPresent(Bool.self, forKey: .windowSplitEnabled) ?? defaults.windowSplitEnabled,
             navigationEnabled: try values.decodeIfPresent(Bool.self, forKey: .navigationEnabled) ?? defaults.navigationEnabled,
@@ -172,7 +185,9 @@ public struct HyperConfig: Codable, Equatable, Sendable {
             passthroughUnassignedAsFourModifiers: try values.decodeIfPresent(
                 Bool.self, forKey: .passthroughUnassignedAsFourModifiers
             ) ?? defaults.passthroughUnassignedAsFourModifiers,
-            tapThresholdMs: try values.decodeIfPresent(Int.self, forKey: .tapThresholdMs) ?? defaults.tapThresholdMs,
+            tapThresholdMs: Self.clampedTapThreshold(
+                try values.decodeIfPresent(Int.self, forKey: .tapThresholdMs) ?? defaults.tapThresholdMs
+            ),
             launchAtLogin: try values.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin,
             autoResumeOnLaunch: try values.decodeIfPresent(Bool.self, forKey: .autoResumeOnLaunch) ?? defaults.autoResumeOnLaunch,
             companionSoundEnabled: try values.decodeIfPresent(

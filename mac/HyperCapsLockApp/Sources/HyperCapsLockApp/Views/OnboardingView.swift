@@ -8,9 +8,17 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 KeyMarkView()
-                Text(stepTitle)
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(stepTitle)
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    if appState.config.onboardingStep == .permissions {
+                        Text("短く押すと Esc。押し続けているあいだはショートカットです。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 Spacer()
                 Text(stepProgress)
                     .font(.subheadline)
@@ -67,7 +75,7 @@ struct OnboardingView: View {
             if appState.isAccessibilityTrusted {
                 Label("アクセシビリティは許可済み", systemImage: "checkmark.circle")
             } else {
-                Text("キー変換にはアクセシビリティの許可が必要です。システム設定で「Hyper CapsLock」をオンにしてください。")
+                Text("キー変換にはアクセシビリティの許可が必要です。システム設定で「Hyper CapsLock」をオンにしてください。パスワードを求められたら、この Mac のログインパスワードを入れます。")
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -128,12 +136,16 @@ struct OnboardingView: View {
                     Divider().padding(.vertical, 8)
                     Stepper("短押しの上限　\(appState.config.tapThresholdMs) ミリ秒",
                             value: $appState.config.tapThresholdMs, in: HyperConfig.tapThresholdRange, step: 20)
-                    DisclosureGroup("反応しないとき") {
+                    DisclosureGroup {
                         Text("Karabiner、Raycast、キーボード本体で、同じキーに別の操作を割り当てていないか確認してください。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.vertical, 4)
+                    } label: {
+                        Text("反応しないとき")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                 }
             default:

@@ -36,12 +36,21 @@ final class HidutilService {
         try store.keyboards()
     }
 
+    /// 英数キーの有無は断定できないため、JIS らしい手がかりがあるかだけを返す。
+    func keyboardLooksLikeJIS(deviceIDs: [UInt64]) -> Bool {
+        store.keyboardLooksLikeJIS(deviceIDs: deviceIDs)
+    }
+
     func preflight(deviceID: UInt64, reservedUsage: UInt64) throws {
         try plan.preflight(deviceID: deviceID, reservedUsage: reservedUsage)
     }
 
     func preflight(deviceIDs: [UInt64], reservedUsage: UInt64) throws {
         try plan.preflight(deviceIDs: deviceIDs, reservedUsage: reservedUsage)
+    }
+
+    func existingCapsLockConflicts(deviceIDs: [UInt64], deviceNames: [UInt64: String]) throws -> [CapsLockSystemConflict] {
+        try plan.existingCapsLockConflicts(deviceIDs: deviceIDs, deviceNames: deviceNames)
     }
 
     func apply(deviceID: UInt64, reservedUsage: UInt64) throws {
@@ -116,6 +125,21 @@ private final class SystemHidMappingStore: HidMappingStore {
     private static let sourceKey = kIOHIDKeyboardModifierMappingSrcKey
     private static let destinationKey = kIOHIDKeyboardModifierMappingDstKey
     private let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
+
+    func keyboardLooksLikeJIS(deviceIDs: [UInt64]) -> Bool {
+        guard let services = try? keyboardServices() else { return false }
+        let targets = deviceIDs.isEmpty ? Array(services.keys) : deviceIDs
+        for id in targets {
+            guard let service = services[id] else { continue }
+            let product = (IOHIDServiceClientCopyProperty(service, kIOHIDProductKey as CFString) as? String) ?? ""
+            if product.localizedCaseInsensitiveContains("JIS") { return true }
+            if let country = IOHIDServiceClientCopyProperty(service, kIOHIDCountryCodeKey as CFString) as? NSNumber,
+               country.intValue == 15 {
+                return true
+            }
+        }
+        return false
+    }
 
     func keyboards() throws -> [CapsLockKeyboard] {
         let services = try keyboardServices()

@@ -30,8 +30,8 @@ struct ActivationPreferencesTests {
         #expect(config.tapThresholdMs == 240)
     }
 
-    @Test("途中の試用は次の起動で再開せず、選択したキーや個別設定は保つ")
-    func interruptedTrialIsNotResumed() throws {
+    @Test("途中の案内は次の起動で同じ段階から再開し、変換は止めたままにする")
+    func interruptedTrialResumesTheSameStepWithoutActivation() throws {
         let saved = HyperConfig(
             isEnabled: true, onboardingStep: .testEsc, triggerMode: .eisuu,
             capsLockReservedKey: .f19, chatShortcutEnabled: false, panelShortcutEnabled: true
@@ -39,7 +39,7 @@ struct ActivationPreferencesTests {
         let data = try JSONEncoder().encode(saved)
         let config = try JSONDecoder().decode(HyperConfig.self, from: data)
         #expect(!config.isEnabled)
-        #expect(config.onboardingStep == .permissions)
+        #expect(config.onboardingStep == .testEsc)
         #expect(config.triggerMode == .eisuu)
         #expect(config.capsLockReservedKey == .f19)
         #expect(!config.chatShortcutEnabled && config.panelShortcutEnabled)

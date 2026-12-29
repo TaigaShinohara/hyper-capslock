@@ -27,6 +27,7 @@ struct ModifierConflictDetectorTests {
         #expect(conflicts[0].mappedDestinationName == "⌘ Command")
         #expect(conflicts[1].deviceName == "External Keychron")
         #expect(conflicts[1].mappedDestinationName == "⌃ Control")
+        #expect(ModifierConflictDetector.destinationDisplayName(for: KeyCodeCatalog.hidF20) == "F20")
     }
 
     @Test("CommandとControlの入れ替えだけでは競合として検出しない")
