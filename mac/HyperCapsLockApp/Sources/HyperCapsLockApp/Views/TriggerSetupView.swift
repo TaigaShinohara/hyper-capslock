@@ -45,6 +45,11 @@ struct TriggerSetupView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if appState.eisuuKeyboardUnconfirmed {
+                    Label("このキーボードに英数キーがあるか確認してください。英数キーがない場合は CapsLock を選んでください。", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             if appState.config.triggerMode.usesCapsLock {
@@ -92,7 +97,7 @@ struct TriggerSetupView: View {
                     .font(.subheadline)
             }
 
-            DisclosureGroup("予約キーと競合の確認", isExpanded: $showsCapsLockDetails) {
+            DisclosureGroup(isExpanded: $showsCapsLockDetails) {
                 VStack(alignment: .leading, spacing: 8) {
                     Picker("CapsLock の予約キー", selection: Binding(
                         get: { appState.config.capsLockReservedKey },
@@ -111,6 +116,10 @@ struct TriggerSetupView: View {
                     Button("キーボードを再読み込み", action: appState.recheckSetup)
                 }
                 .padding(.top, 8)
+            } label: {
+                Text("予約キーと競合の確認")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
 
             if let issue = appState.capsLockSetupIssue {

@@ -11,7 +11,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signalMonitor: TerminationSignalMonitor?
     private var isTerminatingBySignal = false
 
+    static let showMainWindowNotification = Notification.Name("com.taigashinohara.hyper-capslock.show-main")
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if activateExistingInstanceIfNeeded() {
+            return
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Self.showMainWindowNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.showMainWindow()
+            }
+        }
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
             object: nil,
@@ -90,6 +104,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// すでに起動している Hyper CapsLock があれば、そちらを前面にしてこの起動を終える。
+    private func activateExistingInstanceIfNeeded() -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .filter { !$0.isTerminated && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+        guard let existing = others.first else { return false }
+        DistributedNotificationCenter.default().post(name: Self.showMainWindowNotification, object: bundleID)
+        existing.activate(options: [.activateAllWindows])
+        exit(0)
+    }
+
     func showMainWindow() {
         NSApp.setActivationPolicy(.regular)
         openWindowAction?()
@@ -134,11 +159,16 @@ struct HyperCapsLockApp: App {
     var body: some Scene {
         Window("Hyper CapsLock", id: "main") {
             Group {
-                if appState.config.onboardingStep == .completed {
+                if appState.configLoadFailed {
+                    ConfigRecoveryView(appState: appState)
+                } else if appState.config.onboardingStep == .completed {
                     MainControlView(appState: appState)
                 } else {
                     OnboardingView(appState: appState)
                 }
+            }
+            .sheet(isPresented: $appState.showHelp) {
+                HelpView()
             }
             .onAppear {
                 appDelegate.appState = appState
@@ -147,6 +177,31 @@ struct HyperCapsLockApp: App {
             }
         }
         .windowResizability(.contentSize)
+        .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("Hyper CapsLock について") {
+                    NSApp.orderFrontStandardAboutPanel(options: [
+                        .applicationName: "Hyper CapsLock",
+                        .credits: NSAttributedString(
+                            string: "CapsLock または英数の短押しで Esc。長押しでチャットとエディタを切り替えます。",
+                            attributes: [.font: NSFont.systemFont(ofSize: 11)]
+                        ),
+                    ])
+                }
+            }
+            CommandGroup(replacing: .appTermination) {
+                Button("停止して終了") {
+                    appState.quitAndRestore()
+                }
+                .keyboardShortcut("q")
+            }
+            CommandGroup(replacing: .help) {
+                Button("Hyper CapsLock の使い方") {
+                    appState.showHelp = true
+                    appDelegate.showMainWindow()
+                }
+            }
+        }
 
         MenuBarExtra {
             MenuBarView(appState: appState) {

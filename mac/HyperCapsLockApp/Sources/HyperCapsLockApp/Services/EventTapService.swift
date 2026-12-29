@@ -25,6 +25,7 @@ final class EventTapService: @unchecked Sendable {
 
         static let system = TapBackend(
             create: { refcon in
+                // セッションのタップはアクセシビリティで足りる。HID タップと違い、入力監視は使わない。
                 let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
                 return CGEvent.tapCreate(
                     tap: .cgSessionEventTap,

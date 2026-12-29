@@ -61,4 +61,34 @@ struct HyperConfigTests {
         #expect(decoded.chatApp == .vsCode)
         #expect(decoded.slot4App == .vsCode)
     }
+
+    @Test("範囲外の短押し上限は読み込み時に 120〜1000 ミリ秒へ収める")
+    func clampsOutOfRangeTapThreshold() throws {
+        let tooSmall = try JSONDecoder().decode(
+            HyperConfig.self,
+            from: Data(#"{"tapThresholdMs":5,"onboardingStep":"completed","triggerMode":"capsLock"}"#.utf8)
+        )
+        let tooLarge = try JSONDecoder().decode(
+            HyperConfig.self,
+            from: Data(#"{"tapThresholdMs":5000,"onboardingStep":"completed","triggerMode":"capsLock"}"#.utf8)
+        )
+        #expect(tooSmall.tapThresholdMs == 120)
+        #expect(tooLarge.tapThresholdMs == 1000)
+        #expect(HyperConfig(tapThresholdMs: 250).tapThresholdMs == 250)
+    }
+
+    @Test("現行形式なら途中の案内段階を再開し、旧形式の未完了は最初に戻す")
+    func restoresInProgressOnboardingOnlyForCurrentSchema() throws {
+        let current = try JSONDecoder().decode(
+            HyperConfig.self,
+            from: Data(#"{"onboardingStep":"testEsc","triggerMode":"eisuu"}"#.utf8)
+        )
+        let legacy = try JSONDecoder().decode(
+            HyperConfig.self,
+            from: Data(#"{"onboardingStep":"testEsc"}"#.utf8)
+        )
+        #expect(current.onboardingStep == .testEsc)
+        #expect(current.triggerMode == .eisuu)
+        #expect(legacy.onboardingStep == .permissions)
+    }
 }

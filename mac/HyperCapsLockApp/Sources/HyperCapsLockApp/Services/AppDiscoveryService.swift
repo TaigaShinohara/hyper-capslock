@@ -36,32 +36,23 @@ final class AppDiscoveryService {
     }
 
     /// ディスクを走査するため重い。メインスレッド以外から呼べる。
-    nonisolated func discoverInstalledApps(including savedTargets: [AppTarget] = []) -> [AppTarget] {
-        let searchDirectories = [
+    /// `/Applications/Utilities` や Setapp のように、1〜2 段下のフォルダも見る。
+    nonisolated func discoverInstalledApps(
+        including savedTargets: [AppTarget] = [],
+        searchDirectories: [String]? = nil
+    ) -> [AppTarget] {
+        let searchDirectories = searchDirectories ?? [
             "/Applications",
+            "/Applications/Utilities",
             "/System/Applications",
             "/System/Applications/Utilities",
             NSString(string: "~/Applications").expandingTildeInPath,
         ]
 
-        let fm = FileManager.default
         var targets: [String: AppTarget] = [:]
 
         for dir in searchDirectories {
-            let dirURL = URL(fileURLWithPath: dir, isDirectory: true)
-            guard let items = try? fm.contentsOfDirectory(
-                at: dirURL,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            ) else {
-                continue
-            }
-
-            for itemURL in items where itemURL.pathExtension == "app" {
-                if let app = target(at: itemURL), targets[app.bundleIdentifier] == nil {
-                    targets[app.bundleIdentifier] = app
-                }
-            }
+            collectApps(in: URL(fileURLWithPath: dir, isDirectory: true), depth: 0, into: &targets)
         }
         for saved in savedTargets {
             if let app = resolvedTarget(saved) { targets[app.bundleIdentifier] = app }
@@ -151,6 +142,30 @@ final class AppDiscoveryService {
         }
         iconCache[key] = resolved
         return resolved
+    }
+
+    private nonisolated func collectApps(in directory: URL, depth: Int, into targets: inout [String: AppTarget]) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+
+        for itemURL in items {
+            if itemURL.pathExtension == "app" {
+                if let app = target(at: itemURL), targets[app.bundleIdentifier] == nil {
+                    targets[app.bundleIdentifier] = app
+                }
+                continue
+            }
+            guard depth < 2 else { continue }
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: itemURL.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+            collectApps(in: itemURL, depth: depth + 1, into: &targets)
+        }
     }
 
     private func firstMatch(bundleIDs: [String], in apps: [AppTarget]) -> AppTarget? {

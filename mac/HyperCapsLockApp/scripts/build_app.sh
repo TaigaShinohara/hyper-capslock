@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$APP_ROOT"
 
-APP_NAME="HyperCapsLock"
+APP_NAME="Hyper CapsLock"
 BUNDLE_DIR="$APP_ROOT/dist/${APP_NAME}.app"
 CONTENTS_DIR="$BUNDLE_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"

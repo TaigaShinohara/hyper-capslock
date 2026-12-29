@@ -10,7 +10,7 @@ cd hyper-capslock
 ./mac/HyperCapsLockApp/scripts/build_app.sh
 ```
 
-生成先は `mac/HyperCapsLockApp/dist/HyperCapsLock.app` です。Finder でこのアプリを「アプリケーション」にコピーし、コピー先から開いてください。アクセシビリティの許可とログイン時起動は、このコピーを使って設定します。
+生成先は `mac/HyperCapsLockApp/dist/Hyper CapsLock.app` です。Finder でこのアプリを「アプリケーション」にコピーし、コピー先から開いてください。アクセシビリティの許可とログイン時起動は、このコピーを使って設定します。
 
 1. アプリを開き、使うキーを選ぶ。CapsLock を選んだら、対象キーボードと予約する F19 または F20 を確認する。JIS の「英数」だけを選ぶと、CapsLock の設定を維持できる。短押しは Esc になり、英数キー本来の入力切替は置き換わる。
 2. VoiceOver を Caps Lock で操作している場合は、JIS 英数か「有効にせず設定を開く」を選ぶ。「相棒の声」は初回はオフ。必要なら設定の「詳細設定」で試聴してオンにする。
@@ -28,7 +28,7 @@ cd hyper-capslock
 - **復元に失敗した**場合は、メニューや設定画面で「復元を再試行」する。外部ツールで割り当てを変更する場合は、先にアプリを停止する。macOS のキー割り当てはキーボードごとに配列単位で更新するため、別ツールがまったく同じタイミングで書き込んだ変更までは保護できない。
 - **アプリが強制終了した・落ちた**場合、CapsLock → F19／F20 の割り当てが残ることがある。`kill`（SIGTERM）、Ctrl+C（SIGINT）、SIGHUP は通常の終了と同じ経路で割り当てを戻してから終了する。SIGKILL（`kill -9`）、クラッシュ、電源断は捕捉できず、割り当てが残る。復元記録は残るので、次のどれかで戻せる。
   1. アプリを起動し直す。起動時に記録から自動で戻し、戻したことを画面に表示する。ログイン時起動をオンにしていれば、ログイン時にも同じ処理が走る。
-  2. アプリを開かずに戻す。`HyperCapsLock.app/Contents/MacOS/HyperCapsLockApp --restore-only` を実行する。終了コードは 0（復元済み・復元不要）、1（復元できなかった）、2（別の Hyper CapsLock が起動中で、書き込まなかった）。
+  2. アプリを開かずに戻す。`Hyper CapsLock.app/Contents/MacOS/HyperCapsLockApp --restore-only` を実行する。終了コードは 0（復元済み・復元不要）、1（復元できなかった）、2（別の Hyper CapsLock が起動中で、書き込まなかった）。
   3. Mac を再起動する。割り当ては再起動で消える。
   シグナルでの終了時に復元できなかった場合は、確認ダイアログを出さず、復元記録を保持して終了する。2 回目のシグナルは即座に終了させる（記録は残る）。常駐の復元プロセス（launchd など）は追加していない。アプリが起動していない間に割り当てが残るのは強制終了の直後だけで、上の手順で戻せるため、常駐を増やす利点より管理の手間と危険のほうが大きいと判断した。
 - **旧版の CapsLock → F18 が残っている**場合は、旧版が変更したキーボードを特定できないため、その状態を案内する。元の設定ツールで対象の割り当てを確認するか、再起動後に再確認する。
@@ -37,7 +37,14 @@ cd hyper-capslock
 
 - **パスワード欄などのセキュア入力中**は、macOS がイベントタップへキーを渡さないため、CapsLock は変換されず、予約した F19／F20 がそのままアプリに届く。無害な仕様で、入力を終えれば元に戻る。
 - **署名とアクセシビリティの許可**は結びついている。`build_app.sh` は Apple Development 証明書があればそれで署名する。無い場合の ad-hoc 署名は、再ビルドのたびに署名IDが変わり、許可が無効になる。そのときは「アクセシビリティ」からアプリを外して追加し直す。証明書があれば、再ビルド後も許可が残る。
-- Hardened Runtime を有効にして署名する。公証（notarization）は行わない。配布するときは Developer ID で署名し、`xcrun notarytool submit` と `xcrun stapler staple` を実行する。証明書と Apple Developer Program が必要。
+- Hardened Runtime を有効にして署名する。公証（notarization）は行わない。配布するときは、持ち主の Mac で次を行う。証明書と Apple Developer Program が必要。このリポジトリの作業では証明書を作らない。
+  1. Developer ID Application 証明書で署名する。`codesign --force --deep --options runtime --sign "Developer ID Application: 名前 (TEAMID)" "Hyper CapsLock.app"`
+  2. `ditto -c -k --keepParent "Hyper CapsLock.app" HyperCapsLock.zip`
+  3. `xcrun notarytool submit HyperCapsLock.zip --keychain-profile "プロファイル名" --wait`
+  4. `xcrun stapler staple "Hyper CapsLock.app"`
+- 検疫が付いた ad-hoc 署名のアプリは、macOS が「開けません」と止める。自分でビルドしたアプリは、検疫を付けずに開く。配布物は上の署名と公証を済ませてから渡す。
+- ネイティブアプリのキー監視はアクセシビリティを使う。入力監視は Karabiner を使う場合の許可で、このアプリの変換には使わない。
+- ネイティブアプリの短押し上限の初期値は 250 ミリ秒。変えられる範囲は 120〜1000 ミリ秒。Karabiner と Kanata の確認手順にある 200 ミリ秒は、そちらの設定の値。
 - バージョンの正本はリポジトリ直下の `VERSION`。`Info.plist` と CLI の `APP_VERSION` は同じ値にそろえ、`tests/test_cli.py` が一致を確認する。
 
 ## 代替: Karabiner-Elements

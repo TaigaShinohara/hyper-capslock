@@ -63,6 +63,14 @@ func externalAppValidation() throws {
     #expect(service.target(at: daemonURL, allowUIElement: true) == nil)
     try files.removeItem(at: editorURL)
     #expect(service.target(at: editorURL) == nil)
+
+    let nested = folder.appendingPathComponent("Utilities", isDirectory: true)
+    try files.createDirectory(at: nested, withIntermediateDirectories: true)
+    let nestedApp = try makeBundle("NestedEditor", id: "example.nested")
+    let nestedDestination = nested.appendingPathComponent("NestedEditor.app", isDirectory: true)
+    try files.moveItem(at: nestedApp, to: nestedDestination)
+    let discovered = service.discoverInstalledApps(searchDirectories: [folder.path])
+    #expect(discovered.contains { $0.bundleIdentifier == "example.nested" })
 }
 
 @MainActor

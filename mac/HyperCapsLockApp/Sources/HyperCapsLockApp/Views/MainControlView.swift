@@ -87,6 +87,7 @@ struct MainControlView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch)
+            .accessibilityLabel("数字キーでアプリを切り替える")
 
             if appState.config.starterEnabled {
                 Text("同じ組み合わせでもう一度押すと、直前のアプリに戻ります。")
@@ -98,12 +99,16 @@ struct MainControlView: View {
                 ShortcutAppPicker(appState: appState, slot: 2, target: $appState.config.slot2App)
                 ShortcutAppPicker(appState: appState, slot: 3, target: $appState.config.slot3App)
 
-                DisclosureGroup("数字キー 4・5", isExpanded: $showExtraSlots) {
+                DisclosureGroup(isExpanded: $showExtraSlots) {
                     VStack(alignment: .leading, spacing: 8) {
                         ShortcutAppPicker(appState: appState, slot: 4, target: $appState.config.slot4App)
                         ShortcutAppPicker(appState: appState, slot: 5, target: $appState.config.slot5App)
                     }
                     .padding(.top, 6)
+                } label: {
+                    Text("数字キー 4・5")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .font(.subheadline)
 
@@ -133,9 +138,18 @@ struct MainControlView: View {
                 Picker("チャットで開くエディタ", selection: $appState.config.chatApp) {
                     Text("Cursor").tag(AppTarget.cursor)
                     Text("Visual Studio Code").tag(AppTarget.vsCode)
+                    if appState.config.chatApp.bundleIdentifier.isEmpty {
+                        Text("アプリを選択").tag(AppTarget.unassigned)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .font(.subheadline)
+
+                if appState.chatAppUnavailable {
+                    Label("チャットで開くエディタが見つかりません。Cursor か Visual Studio Code を入れるか、入っている方を選んでください。", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Toggle(isOn: $appState.config.panelShortcutEnabled) {
@@ -171,6 +185,7 @@ struct MainControlView: View {
                     )
                 }
                 .toggleStyle(.switch)
+                .accessibilityLabel("ウィンドウの配置")
 
                 Toggle(isOn: $appState.config.navigationEnabled) {
                     shortcutDescription(
@@ -180,6 +195,7 @@ struct MainControlView: View {
                     )
                 }
                 .toggleStyle(.switch)
+                .accessibilityLabel("カーソルの移動")
             }
             .padding(.top, 10)
         } label: {
@@ -193,6 +209,7 @@ struct MainControlView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .contentShape(Rectangle())
         }
     }
 
@@ -208,6 +225,8 @@ struct MainControlView: View {
                         in: HyperConfig.tapThresholdRange,
                         step: 20
                     )
+                    .accessibilityLabel("短押しの上限")
+                    .accessibilityValue("\(appState.config.tapThresholdMs) ミリ秒")
                 }
                 .font(.subheadline)
 
@@ -266,6 +285,7 @@ struct MainControlView: View {
                     }
                 }
                 .toggleStyle(.switch)
+                .accessibilityLabel("未割り当てキーを他アプリへ渡す")
 
                 Divider()
 
@@ -276,6 +296,8 @@ struct MainControlView: View {
         } label: {
             Text("詳細設定")
                 .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
     }
 
