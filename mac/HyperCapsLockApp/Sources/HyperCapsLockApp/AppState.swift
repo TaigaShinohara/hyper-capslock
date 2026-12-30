@@ -120,6 +120,7 @@ final class AppState {
     var starterTrialTarget: AppTarget = .unassigned
     private var verifiedSelectionThisSession = false
     private var shouldAutoResumeAfterSystemPause = false
+    private var wakeResumeInProgress = false
     var canResumeFromMenu: Bool { config.onboardingStep == .completed }
     var shouldShowWindowOnLaunch: Bool {
         config.onboardingStep != .completed || !runtimeStatus.isOperational
@@ -206,8 +207,22 @@ final class AppState {
         }
     }
 
+    /// 同じアプリがすでに動いているときは、キー割り当ての復元も開始もしない。
+    static func anotherInstanceIsRunning() -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return false }
+        let processIDs = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .filter { !$0.isTerminated }
+            .map(\.processIdentifier)
+        return SingleInstancePolicy.shouldYield(
+            otherProcessIDs: processIDs,
+            currentProcessID: ProcessInfo.processInfo.processIdentifier
+        )
+    }
+
     func bootstrap() {
         guard !started else { return }
+        // 画面表示が先に走っても、先に動いている側の割り当てを戻さない。
+        guard !Self.anotherInstanceIsRunning() else { return }
         started = true
         let isFirstLaunch = Self.loadStoredConfig() == .missing
         let initialSlots = (config.slot1App, config.slot2App, config.slot3App)
@@ -398,9 +413,16 @@ final class AppState {
 
     private func start(reuseVerifiedSelection: Bool) {
         guard !runtimeStatus.isOperational else { return }
-        wakeResumeTask?.cancel()
-        wakeResumeTask = nil
+        if Self.anotherInstanceIsRunning() {
+            runtimeStatus = .blocked("別の Hyper CapsLock がキー変換中です。そちらを一時停止してから再試行してください。")
+            return
+        }
+        if !wakeResumeInProgress {
+            wakeResumeTask?.cancel()
+            wakeResumeTask = nil
+        }
         clearIssue("recovered-restore")
+        clearIssue(WakeResumePolicy.failureIssueID)
         stop()
         if case .restorationFailed = runtimeStatus { return }
         refreshSetup()
@@ -436,10 +458,12 @@ final class AppState {
 
     func stop() {
         runtimeEpoch &+= 1
-        wakeResumeTask?.cancel()
-        wakeResumeTask = nil
+        if !wakeResumeInProgress {
+            wakeResumeTask?.cancel()
+            wakeResumeTask = nil
+            shouldAutoResumeAfterSystemPause = false
+        }
         systemPauseReason = nil
-        shouldAutoResumeAfterSystemPause = false
         if config.isEnabled { config.isEnabled = false }
         eventTapService.stop()
         companionSoundService.stopPlayback()
@@ -620,7 +644,9 @@ final class AppState {
 
     // MARK: - Runtime checks
 
-    nonisolated static func runtimeCheckInterval(for status: HyperRuntimeStatus) -> TimeInterval {
+    nonisolated static func runtimeCheckInterval(for status: HyperRuntimeStatus, voiceOverEnabled: Bool = false) -> TimeInterval {
+        // VoiceOver のオンオフは、警告をすぐ出し入れできるよう短く見る。
+        if voiceOverEnabled { return 1.0 }
         switch status {
         case .waitingForPermission:
             return 1.0
@@ -632,7 +658,7 @@ final class AppState {
     }
 
     private func reschedulePermissionTimerIfNeeded() {
-        let desired = Self.runtimeCheckInterval(for: runtimeStatus)
+        let desired = Self.runtimeCheckInterval(for: runtimeStatus, voiceOverEnabled: voiceOverEnabled)
         guard permissionTimer == nil || permissionTimerInterval != desired else { return }
         permissionTimer?.invalidate()
         permissionTimerInterval = desired
@@ -647,6 +673,7 @@ final class AppState {
     private func checkRuntime(fromTimer: Bool = false) {
         voiceOverEnabled = readVoiceOverStatus()
         if !voiceOverEnabled { voiceOverUsesOtherModifier = false }
+        reschedulePermissionTimerIfNeeded()
         isAccessibilityTrusted = EventTapService.isAccessibilityTrusted()
         isSecureInputActive = IsSecureEventInputEnabled()
         if case .waitingForPermission = runtimeStatus, isAccessibilityTrusted {
@@ -929,20 +956,34 @@ final class AppState {
         wakeResumeTask?.cancel()
         wakeResumeTask = Task { @MainActor [weak self] in
             // Bluetooth / USB キーボードの再接続を待ちながら段階的に再試行する。
-            let retryDelaysMs: [UInt64] = [400, 1000, 1500, 2500, 3000]
-            for delayMs in retryDelaysMs {
+            for delayMs in WakeResumePolicy.retryDelaysMs {
                 try? await Task.sleep(for: .milliseconds(delayMs))
                 guard !Task.isCancelled, let self else { return }
-                guard self.shouldAutoResumeAfterSystemPause, self.runtimeStatus == .stopped else { return }
+                guard self.shouldAutoResumeAfterSystemPause else { return }
                 self.refreshSetup()
-                if self.isAccessibilityTrusted, self.startObstacle == nil {
-                    self.shouldAutoResumeAfterSystemPause = false
+                if WakeResumePolicy.canAttemptResume(
+                    accessibilityTrusted: self.isAccessibilityTrusted,
+                    startObstacle: self.startObstacle
+                ) {
+                    self.wakeResumeInProgress = true
                     self.start(reuseVerifiedSelection: true)
-                    return
+                    self.wakeResumeInProgress = false
+                    if self.runtimeStatus.isOperational {
+                        self.shouldAutoResumeAfterSystemPause = false
+                        self.clearIssue(WakeResumePolicy.failureIssueID)
+                        return
+                    }
                 }
             }
             guard !Task.isCancelled, let self else { return }
             self.shouldAutoResumeAfterSystemPause = false
+            if !self.runtimeStatus.isOperational {
+                self.setIssue(
+                    id: WakeResumePolicy.failureIssueID,
+                    title: WakeResumePolicy.failureTitle,
+                    detail: WakeResumePolicy.failureDetail
+                )
+            }
         }
     }
 
@@ -985,6 +1026,9 @@ final class AppState {
             appObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.isAppActive = (name == NSApplication.didBecomeActiveNotification)
+                    if name == NSApplication.didBecomeActiveNotification {
+                        self?.checkRuntime()
+                    }
                 }
             })
         }

@@ -9,7 +9,7 @@ CapsLock を単押し=Esc／長押し=Hyper に変え、AIチャット⇄エデ�
 ## 到達レベル
 
 - レベル: **L2（操作可能）** / 読み取り: 可 / 操作: 可（install/uninstall） / 検証: `verify` あり（L3の土台。実機のキー効き確認は人間専用のため L3 到達とは宣言しない）
-- スキーマ版数: 1 / アプリ版数: 1.0.1
+- スキーマ版数: 1 / アプリ版数: 1.0.2
 - 目録: `docs/agent-manifest.json` / 操作カタログ: `docs/AGENT_OPERATIONS.md` / 監査: `docs/AGENT_AUDIT.md`
 
 ## コマンド一覧

@@ -94,4 +94,5 @@ func runtimeCheckIntervalAdaptsToStatus() {
     #expect(AppState.runtimeCheckInterval(for: .stopped) == 5.0)
     #expect(AppState.runtimeCheckInterval(for: .blocked("reason")) == 5.0)
     #expect(AppState.runtimeCheckInterval(for: .restorationFailed("reason")) == 5.0)
+    #expect(AppState.runtimeCheckInterval(for: .stopped, voiceOverEnabled: true) == 1.0)
 }
