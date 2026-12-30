@@ -93,6 +93,8 @@ final class EventTapService: @unchecked Sendable {
     var onDecisionFeedback: (@Sendable (Bool, HyperFeedbackEvent?) -> Void)?
     var onActivateApp: (@Sendable (AppTarget, Bool, Bool) -> Void)?
     var onSnapWindow: (@Sendable (WindowSnapSide) -> Void)?
+    /// テストで合成キーの送信先を差し替える。未設定なら実際のキーイベントを送る。
+    var keyPosterForTesting: (@Sendable (Int, KeyEventKind, HyperModifierFlags, Int64) -> Void)?
 
     /// アクセシビリティ権限が付与されているか。
     static func isAccessibilityTrusted(prompt: Bool = false) -> Bool {
@@ -329,6 +331,10 @@ final class EventTapService: @unchecked Sendable {
         modifiers: HyperModifierFlags,
         outputTag: Int64
     ) {
+        if let keyPosterForTesting {
+            keyPosterForTesting(keyCode, kind, modifiers, outputTag)
+            return
+        }
         guard let cgEvent = CGEvent(
             keyboardEventSource: eventSource,
             virtualKey: CGKeyCode(keyCode),

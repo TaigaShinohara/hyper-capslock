@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 1
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 AGENT_LEVEL = 2
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
